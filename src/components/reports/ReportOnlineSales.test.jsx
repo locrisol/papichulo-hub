@@ -40,3 +40,29 @@ describe('no reviews and no refunds', () => {
         expect(screen.queryByRole('switch', { name: /No reviews this week/ })).not.toBeInTheDocument()
     })
 })
+
+// The monthly report (his, 16 November 2026): the same blocks, read only, each
+// review and refund of the four weeks on its own line.
+describe('four weeks', () => {
+    const items = [
+        { id: 'r', kind: 'rating', key: 'p1', amount: 4.7, carried_from: 4.4 },
+        { id: 'a', kind: 'review', key: 'p1', meta: { stars: 5, count: 3 }, note: '' },
+        { id: 'b', kind: 'review', key: 'p1', meta: { stars: 2, count: 1 }, note: 'Cold chips' },
+    ]
+
+    it('lists each review on its own line and says how the rating moved over the four weeks', () => {
+        render(<ReportOnlineSales section={{ items }} platforms={[deliveroo]} taken={{ p1: 500 }} canEdit={false} fourWeeks />)
+        expect(screen.getByText('× 3')).toBeInTheDocument()
+        expect(screen.getByText('× 1')).toBeInTheDocument()
+        expect(screen.getByText('Cold chips')).toBeInTheDocument()
+        expect(screen.getByText(/up from 4\.4/)).toHaveTextContent('over the four weeks')
+        expect(screen.getByText('None in these four weeks.')).toBeInTheDocument()
+    })
+
+    it('asks for nothing: no comment wanted, no buttons, nothing about a week', () => {
+        render(<ReportOnlineSales section={{ items }} platforms={[deliveroo]} taken={{ p1: 500 }} canEdit={false} fourWeeks />)
+        expect(screen.queryByText('needs a comment')).not.toBeInTheDocument()
+        expect(screen.queryByRole('button')).not.toBeInTheDocument()
+        expect(document.body.textContent).not.toMatch(/this week|last week/)
+    })
+})

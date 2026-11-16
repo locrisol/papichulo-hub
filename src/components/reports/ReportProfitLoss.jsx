@@ -235,7 +235,7 @@ function OverheadLine({ item, net, canEdit, onSave, onRename, onRemove, isNew = 
 // The box is the statement and only the statement. The cost for the week is
 // said underneath in words, with the two takings it came from, so nobody has to
 // take the arithmetic on trust.
-function DeliveryLine({ row, statement, waiting, canEdit, onSave }) {
+function DeliveryLine({ row, statement, waiting, canEdit, onSave, fourWeeks = false }) {
     const { platform } = row
     const [draft, setDraft] = useState(row.statement == null ? '' : String(row.statement))
 
@@ -247,7 +247,8 @@ function DeliveryLine({ row, statement, waiting, canEdit, onSave }) {
     }
 
     // A report sent before the statement week existed says what it said then.
-    const said = row.legacy
+    // Four weeks say it once above the lines.
+    const said = row.legacy || fourWeeks
         ? null
         : !row.typed
             ? `Type its statement for ${statement}.`
@@ -273,7 +274,7 @@ function DeliveryLine({ row, statement, waiting, canEdit, onSave }) {
                         percentage were of that (his, 12 October). The week's
                         own figure is in the sentence underneath. */}
                     <span className="text-xs tabular-nums text-muted whitespace-nowrap">
-                        {row.legacy
+                        {row.legacy || fourWeeks
                             ? `${fmtMoney(row.weekTaken)} taken`
                             : `${fmtMoney(row.statementTaken)} taken Mon to Sun`}
                     </span>
@@ -336,8 +337,11 @@ export function FigureRow({ label, hint, amount, share, tint, strong }) {
     )
 }
 
+// `fourWeeks` is the monthly report: the same layout, read only, from the
+// four weekly reports added up. Each overhead line is the four weeks' total,
+// carried from itself so none reads as changed or new, and all are folded.
 export default function ReportProfitLoss({
-    section, figures, rows = [], statement, waiting, canEdit,
+    section, figures, rows = [], statement, waiting, canEdit, fourWeeks = false,
     onSaveOverhead, onSaveDelivery, onAddOverhead, onRenameOverhead, onRemoveOverhead,
 }) {
     const [adding, setAdding] = useState(false)
@@ -368,7 +372,10 @@ export default function ReportProfitLoss({
                 this section nobody would guess: the figure typed is not the
                 figure the week is charged. */}
             <p className="text-xs text-muted mb-2">
-                {legacy
+                {fourWeeks
+                    ? 'Each platform\'s four statements, worked out on their own weeks and added up. The share beside '
+                        + 'each is what it kept of what it took in these four weeks, Sunday to Saturday.'
+                    : legacy
                     ? 'The statement each platform sent, as it was entered when this report went out.'
                     : `Type each platform's statement as it came. The platforms bill Monday to Sunday, a day
                         behind our week, so each statement covers ${statement}. The share it kept over those
@@ -384,6 +391,7 @@ export default function ReportProfitLoss({
                         waiting={waiting}
                         canEdit={canEdit}
                         onSave={onSaveDelivery}
+                        fourWeeks={fourWeeks}
                     />
                 ))}
 
@@ -397,7 +405,7 @@ export default function ReportProfitLoss({
                     strong
                     tint="bg-app-bg"
                     label="Total"
-                    hint="The share beside it is of this week's net sales."
+                    hint={fourWeeks ? 'The share beside it is of the four weeks\' net sales.' : 'The share beside it is of this week\'s net sales.'}
                     amount={figures.deliveryTotal}
                     share={net > 0 ? (figures.deliveryTotal / net) * 100 : null}
                 />
@@ -408,7 +416,9 @@ export default function ReportProfitLoss({
                 Fixed overhead
             </p>
             <p className="text-xs text-muted mb-2">
-                {firstTime
+                {fourWeeks
+                    ? 'Each line is the four weeks added up.'
+                    : firstTime
                     ? 'Nothing has been set for this restaurant yet, so every line is open. Fill in what you know, and remove any that will never apply. From next week they carry and lock.'
                     : 'Locked at what each was last week, and only a line that changed or is new is shown. The rest are folded under the lines the same as last week. Edit one to change it, and it carries forward from then on.'}
             </p>
@@ -433,7 +443,8 @@ export default function ReportProfitLoss({
                 {sameOverheads.length > 0 && (
                     <details className="border-b border-border">
                         <summary className="cursor-pointer px-3 py-2.5 text-sm text-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">
-                            {sameOverheads.length} {sameOverheads.length === 1 ? 'line' : 'lines'} the same as last week
+                            {sameOverheads.length} {sameOverheads.length === 1 ? 'line' : 'lines'}
+                            {fourWeeks ? ' added up over the four weeks' : ' the same as last week'}
                         </summary>
                         <div className="border-t border-border">
                             {sameOverheads.map(item => (
@@ -458,7 +469,7 @@ export default function ReportProfitLoss({
                     strong
                     tint="bg-app-bg"
                     label="Total fixed overhead"
-                    hint={!firstTime && shownOverheads.length === 0 && overheads.length > 0 ? 'No change from last week' : null}
+                    hint={!fourWeeks && !firstTime && shownOverheads.length === 0 && overheads.length > 0 ? 'No change from last week' : null}
                     amount={standing}
                     share={net > 0 ? (standing / net) * 100 : null}
                 />

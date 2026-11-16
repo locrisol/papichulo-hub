@@ -1,9 +1,9 @@
 import { Link } from 'react-router-dom'
-import { fmtMoney, fmtPct, num } from '@/lib/format'
+import { fmtMoney } from '@/lib/format'
 import { weekNumber, weekRange, shortDate, stampDay } from '@/lib/dates'
 import { bankHolidaysBetween, BANK_HOLIDAY_INK } from '@/lib/bankHolidays'
 import { mailMissing, isOwnSection } from '@/lib/weeklyReport'
-import { fourWeeksOf, monthlyWeeks, monthlyDates, sentAgain } from '@/lib/fourWeekReport'
+import { fourWeeksOf, monthlyWeeks, monthlyDates, sentAgain, fourWeekOnlineItems } from '@/lib/fourWeekReport'
 import { card, cardHeader, badge, pageTitle, pageSubtitle } from '@/lib/controlStyles'
 import BackButton from '@/components/ui/BackButton'
 import ErrorBanner from '@/components/ui/ErrorBanner'
@@ -15,7 +15,10 @@ import ReportComments from '@/components/reports/ReportComments'
 import ReportCorporateSales from '@/components/reports/ReportCorporateSales'
 import CostCard from '@/components/reports/CostCard'
 import AddSection from '@/components/reports/AddSection'
-import { FigureRow } from '@/components/reports/ReportProfitLoss'
+import ReportProfitLoss from '@/components/reports/ReportProfitLoss'
+import ReportOnlineSales from '@/components/reports/ReportOnlineSales'
+import WeekChart from '@/components/reports/WeekChart'
+import PageChart from '@/components/reports/PageChart'
 
 // The monthly report: four weekly reports, as they were sent, added up (his,
 // 13 November 2026). The Hub makes it as a draft once the fourth week of the
@@ -27,28 +30,23 @@ import { FigureRow } from '@/components/reports/ReportProfitLoss'
 // money, his pick, because the prices, checklists, paperwork and actions are
 // about one week or one day and do not add up.
 //
-// Read only apart from the comments. The figures come from the four weeks; to
-// change one, its week is reopened and sent again, and this report says so.
+// Drawn with a weekly report's own parts (his, 16 November 2026): the same
+// cards, profit and loss, platform blocks and charts, the charts drawn on the
+// page week by week up to the last of the four weeks. Read only apart from the
+// comments. The figures come from the four weeks; to change one, its week is
+// reopened and sent again, and this report says so.
 export default function MonthlyReport({
-    report, restaurantName, sections, figures, weeks = [], blockers, warnings,
-    canEdit, canWrite, saving, savedAt, writeFailed, mailed, error,
+    report, restaurantName, sections, figures, weeks = [], history = [], specs = {}, delivery = [], taken = {},
+    blockers, warnings, canEdit, canWrite, saving, savedAt, writeFailed, mailed, error,
     owners, extras, extrasEditable, commentsOf, on,
 }) {
     const start = report.week_start
     const block = fourWeeksOf(start)
     const sent = report.status === 'published'
-    const latest = [...weeks].sort((a, b) => (a.week_start < b.week_start ? 1 : -1))[0]
-    // Week 4's charts, week by week up to the end of the block: frozen onto a
-    // sent monthly report, read from week 4 on a draft.
-    const charts = (sent ? report.charts : latest?.charts) || {}
-    const lastWeek = weekNumber(block.weeks[3])
     const again = sent && figures.fourWeeks ? sentAgain(figures.fourWeeks.weeks, weeks) : []
     const platforms = figures.platforms || []
     const online = platforms.filter(p => p.bucket === 'online_platform')
     const corporate = platforms.filter(p => p.bucket === 'catering')
-    const net = num(figures.net)
-    const share = amount => (net > 0 ? (num(amount) / net) * 100 : null)
-    const onlineTotal = online.reduce((t, p) => t + num(p.taken), 0)
 
     const comments = section => (
         <ReportComments
@@ -68,12 +66,6 @@ export default function MonthlyReport({
             onRemove={on.removeSection}
             note={note}
         />
-    )
-    const picture = (url, alt, caption) => url && (
-        <figure className="mt-4">
-            <img src={url} alt={alt} className="w-full rounded-lg border border-border bg-white" />
-            <figcaption className="text-xs text-muted mt-2">{caption}</figcaption>
-        </figure>
     )
 
     return (
@@ -214,133 +206,70 @@ export default function MonthlyReport({
                                     13 November 2026), the same as a week. */}
                                 {comments(section)}
 
-                                {picture(charts.sales, 'Net sales against what it cost, week by week',
-                                    `Net sales against what it cost, week by week up to week ${lastWeek}, as drawn when week ${lastWeek} was sent.`)}
+                                {specs.sales && (
+                                    <div className="mt-4">
+                                        <WeekChart rows={history} {...specs.sales} />
+                                        <p className="text-xs text-muted mt-2">{specs.sales.caption}</p>
+                                    </div>
+                                )}
                             </div>
                         </div>
                     )
                 }
 
                 if (section.key === 'profit_loss') {
-                    const overheads = figures.fourWeeks?.overheads || []
+                    // Each overhead line over the four weeks, carried from
+                    // itself so none reads as changed or new.
+                    const lines = (figures.fourWeeks?.overheads || []).map(o => ({
+                        id: o.key, kind: 'overhead', label: o.label, amount: o.amount, carried_from: o.amount,
+                    }))
                     return (
                         <div key={section.id} className={card}>
                             {head(section, 'Four weeks added up')}
                             <div className="p-4 sm:p-5">
-                                <p className="text-xs font-bold text-muted uppercase tracking-wider mb-2">Third party delivery costs</p>
-                                <div className="rounded-lg border border-border bg-white overflow-hidden">
-                                    {online.map(p => (
-                                        <FigureRow
-                                            key={p.id}
-                                            label={p.name}
-                                            hint={p.rate == null ? null : `${fmtPct(p.rate, 2)} of the ${fmtMoney(p.weekTaken)} it took`}
-                                            amount={p.cost}
-                                            share={share(p.cost)}
-                                        />
-                                    ))}
-                                    <FigureRow strong tint="bg-app-bg" label="Total"
-                                        hint="The share beside it is of the four weeks' net sales."
-                                        amount={figures.deliveryTotal} share={share(figures.deliveryTotal)} />
-                                </div>
-
-                                <p className="text-xs font-bold text-muted uppercase tracking-wider mt-6 mb-2">Fixed overhead</p>
-                                <div className="rounded-lg border border-border bg-white overflow-hidden">
-                                    {overheads.filter(o => num(o.amount) !== 0).map(o => (
-                                        <FigureRow key={o.key} label={o.label} amount={o.amount} share={share(o.amount)} />
-                                    ))}
-                                    <FigureRow strong tint="bg-app-bg" label="Total fixed overhead"
-                                        amount={figures.standing} share={share(figures.standing)} />
-                                </div>
-
-                                <div className="rounded-lg border border-border bg-white overflow-hidden mt-6">
-                                    <FigureRow label="Gross profit" hint="Net sales less food, packaging and labour"
-                                        amount={figures.grossProfit} share={figures.grossProfitPct} />
-                                    <FigureRow label="Overheads" hint="Fixed overhead and delivery"
-                                        amount={figures.overhead} share={figures.overheadPct} />
-                                    <FigureRow strong tint="bg-app-bg" label="Net earnings"
-                                        amount={figures.earnings} share={figures.earningsPct} />
-                                </div>
-
+                                <ReportProfitLoss
+                                    section={{ ...section, items: lines }}
+                                    figures={figures}
+                                    rows={delivery}
+                                    canEdit={false}
+                                    fourWeeks
+                                />
+                                <PageChart spec={specs.delivery} rows={history} />
+                                <PageChart spec={specs.earnings} rows={history} />
                                 {comments(section)}
-                                {picture(charts.delivery, 'What each platform kept, week by week',
-                                    `What each platform kept of its sales, week by week up to week ${lastWeek}.`)}
-                                {picture(charts.earnings, 'Net earnings, week by week',
-                                    `Net earnings, week by week up to week ${lastWeek}.`)}
                             </div>
                         </div>
                     )
                 }
 
                 if (section.key === 'online_sales') {
-                    const summary = new Map((figures.fourWeeks?.online || []).map(o => [o.id, o]))
                     return (
                         <div key={section.id} className={card}>
                             {head(section, 'Four weeks added up')}
-                            <div className="p-4 sm:p-5 space-y-3">
-                                <div className="rounded-lg bg-sidebar text-white px-4 py-3 flex flex-wrap items-baseline justify-between gap-2">
-                                    <span className="text-xs font-bold uppercase tracking-wider opacity-75">Online revenue</span>
-                                    <span className="text-right">
-                                        <span className="font-serif text-2xl font-bold tabular-nums">{fmtMoney(onlineTotal)}</span>
-                                        {share(onlineTotal) != null && (
-                                            <span className="block text-xs tabular-nums opacity-75">{fmtPct(share(onlineTotal), 2)} of net sales</span>
-                                        )}
-                                    </span>
-                                </div>
-                                {online.map(p => {
-                                    const s = summary.get(p.id)
-                                    const stars = Object.entries(s?.reviews.stars || {}).sort((a, b) => b[0] - a[0])
-                                    return (
-                                        <div key={p.id} className="rounded-xl border border-border border-l-4 bg-app-bg p-4"
-                                            style={{ borderLeftColor: p.mark || undefined }}>
-                                            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                                                <span className="font-bold text-base text-gray-900">{p.name}</span>
-                                                <span className="text-right">
-                                                    <span className="font-serif text-lg font-bold text-sidebar tabular-nums">{fmtMoney(p.taken)}</span>
-                                                    {share(p.taken) != null && <span className="block text-xs text-muted tabular-nums">{fmtPct(share(p.taken), 2)} of net sales</span>}
-                                                </span>
-                                            </div>
-                                            <dl className="mt-2 grid grid-cols-1 sm:grid-cols-3 gap-2 text-sm">
-                                                <div>
-                                                    <dt className="text-xs text-muted">Rating</dt>
-                                                    <dd className="tabular-nums text-gray-900">
-                                                        {s?.rating?.to == null ? 'Not recorded'
-                                                            : s.rating.from == null || Math.abs(s.rating.to - s.rating.from) < 0.005
-                                                                ? s.rating.to.toFixed(1)
-                                                                : `${s.rating.to.toFixed(1)}, ${s.rating.to > s.rating.from ? 'up' : 'down'} from ${s.rating.from.toFixed(1)}`}
-                                                    </dd>
-                                                </div>
-                                                <div>
-                                                    <dt className="text-xs text-muted">Reviews</dt>
-                                                    <dd className="text-gray-900">
-                                                        {s?.reviews.count ? `${s.reviews.count}: ${stars.map(([n, c]) => `${n}★ × ${c}`).join(', ')}` : 'None'}
-                                                    </dd>
-                                                </div>
-                                                <div>
-                                                    <dt className="text-xs text-muted">Refunds</dt>
-                                                    <dd className="tabular-nums text-gray-900">
-                                                        {s?.refunds.count ? `${s.refunds.count}, ${fmtMoney(s.refunds.money)}` : 'None'}
-                                                    </dd>
-                                                </div>
-                                            </dl>
-                                        </div>
-                                    )
-                                })}
-                                {online.length === 0 && <p className="text-sm text-muted">No online platforms took anything in these four weeks.</p>}
+                            <div className="p-4 sm:p-5">
+                                <PageChart spec={specs.online} rows={history} />
+                                <ReportOnlineSales
+                                    section={{ ...section, items: fourWeekOnlineItems(figures.fourWeeks?.online) }}
+                                    platforms={online}
+                                    taken={taken}
+                                    net={figures.net}
+                                    weekStart={start}
+                                    canEdit={false}
+                                    fourWeeks
+                                />
                                 {comments(section)}
-                                {picture(charts.online, 'What each platform took, week by week',
-                                    `What each platform took, week by week up to week ${lastWeek}.`)}
                             </div>
                         </div>
                     )
                 }
 
                 if (section.key === 'corporate_sales') {
-                    const taken = Object.fromEntries(corporate.map(p => [p.id, num(p.taken)]))
                     const notes = new Map(section.items.filter(i => i.kind === 'comment' && i.key).map(i => [i.key, i]))
                     return (
                         <div key={section.id} className={card}>
                             {head(section, 'Four weeks added up')}
                             <div className="p-4 sm:p-5">
+                                <PageChart spec={specs.corporate} rows={history} />
                                 <ReportCorporateSales
                                     platforms={corporate}
                                     taken={taken}
@@ -349,8 +278,6 @@ export default function MonthlyReport({
                                     onSaveNote={(platform, note) => on.savePlatformNote(section.id, platform, note)}
                                 />
                                 {comments(section)}
-                                {picture(charts.corporate, 'Corporate orders, week by week',
-                                    `Corporate orders, week by week up to week ${lastWeek}.`)}
                             </div>
                         </div>
                     )

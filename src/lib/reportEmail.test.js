@@ -5,8 +5,9 @@ import {
     renewalWords, escapeLines, page, headline, overheadsToShow, backByReason,
     deliverable, isJustTheGoodbye, replyToFor, switchedOff, whatToSend, correctionSend,
     paidWords, againstWords, figureGaps as mailGaps, openActions, doneActions, platformsIn, richHtml, richWords, saidRefunds,
-    recipeOffWords, whatWasOn, showsWords,
+    recipeOffWords, whatWasOn, showsWords, fourWeekOnlineItems as mailOnlineItems,
 } from '../../supabase/functions/weekly-report-email/email'
+import { fourWeekOnlineItems } from '@/lib/fourWeekReport'
 import { readFileSync } from 'node:fs'
 import { MAIL_WIDTH } from '@/lib/reportChartImage'
 import { changesSince } from '../../supabase/functions/weekly-report-email/changes'
@@ -2636,7 +2637,17 @@ describe('the monthly report', () => {
             { key: 'old', label: 'Old lease', amount: 0 },
         ],
         online: [
-            { id: 'p1', rating: { from: 4.4, to: 4.7 }, reviews: { count: 4, stars: { 5: 3, 2: 1 } }, refunds: { count: 2, money: 19.75 } },
+            {
+                id: 'p1', rating: { from: 4.4, to: 4.7 },
+                reviews: {
+                    count: 4, stars: { 5: 3, 2: 1 },
+                    lines: [{ stars: 5, count: 3, note: '' }, { stars: 2, count: 1, note: 'Cold chips' }],
+                },
+                refunds: {
+                    count: 2, money: 19.75,
+                    lines: [{ amount: 12.5, note: 'Missing drink', claim: 'back' }, { amount: 7.25, note: 'Late', claim: 'none' }],
+                },
+            },
             { id: 'p2', rating: { from: 4.8, to: 4.8 }, reviews: { count: 0, stars: {} }, refunds: { count: 0, money: 0 } },
         ],
     }
@@ -2688,14 +2699,33 @@ describe('the monthly report', () => {
         expect(mail.text).toContain('  Net earnings: 11.07% (€6,274.35)')
     })
 
-    it('gives each online platform its cost, its rating against the start, and its reviews and refunds counted', () => {
+    // His of 16 November 2026: drawn the way a week is, each review and
+    // refund on its own line in its colours, never run together.
+    it('gives each online platform its rating against the start, and its reviews and refunds line by line', () => {
         expect(mail.html).toMatch(/4\.7&nbsp;out&nbsp;of&nbsp;5<br \/><span[^>]*>\(up from 4\.4\)/)
-        expect(mail.html).toContain('Reviews: 4')
-        expect(mail.html).toContain('Refunds: 2')
-        expect(mail.html).toContain('Reviews: none')
-        expect(mail.html).toContain('€1,807.95')
+        expect(mail.html).toContain(`<span style="color:${starColour(5)};font-size:16px;">${stars(5)}</span>&nbsp;&times;&nbsp;3`)
+        expect(mail.html).toContain(`<span style="color:${starColour(2)};font-size:16px;">${stars(2)}</span>&nbsp;&times;&nbsp;1`)
+        expect(mail.html).toContain('Cold chips')
+        expect(mail.html).toContain('Missing drink')
+        expect(mail.html).toContain('Paid back')
+        expect(mail.html).toContain('New reviews: none')
+        expect(mail.html).not.toContain('Reviews: 4')
         expect(mail.text).toContain('    Overall rating: 4.7 out of 5 (up from 4.4)')
         expect(mail.text).toContain('      5 star x 3')
+        expect(mail.text).toContain('      2 star x 1: Cold chips')
+        expect(mail.text).toMatch(/Missing drink \(paid back\)/)
+    })
+
+    // A copy of the app's, which this function cannot import.
+    it('turns the four weeks into the same items the app does', () => {
+        expect(mailOnlineItems(fourWeeks.online)).toEqual(fourWeekOnlineItems(fourWeeks.online))
+    })
+
+    it('still draws a monthly report frozen before the lines were kept, by stars', () => {
+        const old = { ...fourWeeks, online: [{ id: 'p1', rating: null, reviews: { count: 4, stars: { 5: 3, 2: 1 } }, refunds: { count: 0, money: 0 } }] }
+        const html = month({ figures: { ...monthFigures, fourWeeks: old } }).html
+        expect(html).toContain(`${stars(5)}</span>&nbsp;&times;&nbsp;3`)
+        expect(html).toContain(`${stars(2)}</span>&nbsp;&times;&nbsp;1`)
     })
 
     it('keeps the corporate notes and the comment on the costs', () => {

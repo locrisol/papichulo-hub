@@ -250,8 +250,8 @@ function CarriedClaim({ item, weekStart, canEdit, onSave }) {
 // be a quiet week or nobody having looked. Shown only while there are none;
 // one entered says it instead. The same look as Claimed, the other switch on
 // these cards.
-function NothingSwitch({ said, label, canEdit, onToggle }) {
-    if (!canEdit) return <p className="text-sm text-muted">None this week.</p>
+function NothingSwitch({ said, label, canEdit, onToggle, fourWeeks = false }) {
+    if (!canEdit) return <p className="text-sm text-muted">{fourWeeks ? 'None in these four weeks.' : 'None this week.'}</p>
     return (
         <div className="flex flex-wrap items-center gap-2">
             <button
@@ -274,7 +274,7 @@ function NothingSwitch({ said, label, canEdit, onToggle }) {
     )
 }
 
-function RatingLine({ platform, item, canEdit, onSave }) {
+function RatingLine({ platform, item, canEdit, onSave, fourWeeks = false }) {
     const [draft, setDraft] = useState(item?.amount == null ? '' : String(item.amount))
     const move = ratingMove(item)
 
@@ -306,11 +306,12 @@ function RatingLine({ platform, item, canEdit, onSave }) {
 
             {move ? (
                 <span className={`text-xs font-semibold ${move.up ? 'text-green-700' : 'text-red-600'}`}>
-                    {move.up ? '↑' : '↓'} {move.up ? 'up' : 'down'} from {move.from.toFixed(1)}, the report will say so
+                    {move.up ? '↑' : '↓'} {move.up ? 'up' : 'down'} from {move.from.toFixed(1)}
+                    {fourWeeks ? ' over the four weeks' : ', the report will say so'}
                 </span>
             ) : item?.carried_from != null ? (
-                <span className="text-xs text-muted">No change since last week</span>
-            ) : (
+                <span className="text-xs text-muted">{fourWeeks ? 'No change over the four weeks' : 'No change since last week'}</span>
+            ) : fourWeeks ? null : (
                 <span className="text-xs text-muted">Carries to next week once set</span>
             )}
         </div>
@@ -318,9 +319,12 @@ function RatingLine({ platform, item, canEdit, onSave }) {
 }
 
 function PlatformBlock({
-    platform, taken, share, rating, reviews, refunds, claims, weekStart, canEdit,
+    platform, taken, share, rating, reviews, refunds, claims, weekStart, canEdit, fourWeeks = false,
     onSaveRating, onSaveNothing, onAddReview, onAddRefund, onSaveItem, onRemoveItem,
 }) {
+    // Four weeks (a monthly report) is read only and says nothing a week needs
+    // doing about: each review and refund was answered on its own week.
+    const period = fourWeeks ? 'in these four weeks' : 'this week'
     const brand = brandFor(platform.name)
     const removeCard = useRemoveCard()
     // Shown beside the heading, not typed anywhere. The cards are still the
@@ -352,15 +356,15 @@ function PlatformBlock({
                 </span>
             </div>
 
-            <SubLabel hint={rating?.carried_from != null ? 'held from last week' : null}>
+            <SubLabel hint={!fourWeeks && rating?.carried_from != null ? 'held from last week' : null}>
                 Overall rating
             </SubLabel>
-            <RatingLine platform={platform} item={rating} canEdit={canEdit} onSave={onSaveRating} />
+            <RatingLine platform={platform} item={rating} canEdit={canEdit} onSave={onSaveRating} fourWeeks={fourWeeks} />
 
             <SubLabel>New reviews</SubLabel>
             <div className="space-y-2">
                 {reviews.map(item => {
-                    const needs = reviewNeedsNote(item)
+                    const needs = !fourWeeks && reviewNeedsNote(item)
                     return (
                         <LineCard
                             key={item.id}
@@ -405,6 +409,7 @@ function PlatformBlock({
                         said={saidNothing(rating, 'reviews')}
                         label="No reviews this week"
                         canEdit={canEdit}
+                        fourWeeks={fourWeeks}
                         onToggle={() => onSaveNothing(platform, 'reviews', !saidNothing(rating, 'reviews'))}
                     />
                 )}
@@ -436,21 +441,23 @@ function PlatformBlock({
                 </div>
             )}
 
-            <p className="text-xs text-muted mt-2">
-                Reviews of three stars or less need a comment before the report can be sent.
-            </p>
+            {!fourWeeks && (
+                <p className="text-xs text-muted mt-2">
+                    Reviews of three stars or less need a comment before the report can be sent.
+                </p>
+            )}
 
             {/* Claimed, not claimed back: a claim is asking (his, 7 October). */}
             <SubLabel hint={refundTotal > 0
-                ? `${fmtMoney(-refundTotal)} this week`
+                ? `${fmtMoney(-refundTotal)} ${period}`
                     + (claimed > 0 ? `, ${fmtMoney(claimed)} claimed` : ', none claimed')
                     + (paidBack > 0 ? `, ${fmtMoney(paidBack)} paid back` : '')
-                : 'add each refund separately'}>Refunds</SubLabel>
+                : fourWeeks ? null : 'add each refund separately'}>Refunds</SubLabel>
             <div className="space-y-2">
                 {refunds.map(item => (
                     <LineCard
                         key={item.id}
-                        warn={!String(item.note || '').trim()}
+                        warn={!fourWeeks && !String(item.note || '').trim()}
                         onRemove={canEdit ? () => removeCard({
                             what: 'refund',
                             holds: item.note,
@@ -487,6 +494,7 @@ function PlatformBlock({
                         said={saidNothing(rating, 'refunds')}
                         label="No refunds this week"
                         canEdit={canEdit}
+                        fourWeeks={fourWeeks}
                         onToggle={() => onSaveNothing(platform, 'refunds', !saidNothing(rating, 'refunds'))}
                     />
                 )}
@@ -521,7 +529,9 @@ function Claims({ claims, weekStart, canEdit, onSaveItem }) {
     )
 }
 
-export default function ReportOnlineSales({ section, platforms, taken, net, weekStart, canEdit, handlers }) {
+// `fourWeeks` is the monthly report: the same blocks, read only, from the
+// four weekly reports (fourWeekOnlineItems), each said over the four weeks.
+export default function ReportOnlineSales({ section, platforms, taken, net, weekStart, canEdit, handlers = {}, fourWeeks = false }) {
     const total = platforms.reduce((t, p) => t + (taken[p.id] || 0), 0)
     // What online came to as a share of the week's net sales, all of it and
     // each platform (his, 13 November 2026), the share every cost is given.
@@ -537,8 +547,10 @@ export default function ReportOnlineSales({ section, platforms, taken, net, week
     return (
         <div>
             <p className="text-sm text-muted mb-4">
-                Takings come from the Online platforms rows on Weekly sales. Enter ratings, reviews and refunds
-                here, from each platform's own app.
+                {fourWeeks
+                    ? 'The four weekly reports added up. Ratings, reviews and refunds are entered on their own week.'
+                    : 'Takings come from the Online platforms rows on Weekly sales. Enter ratings, reviews and refunds '
+                        + 'here, from each platform\'s own app.'}
             </p>
 
             <div className="rounded-lg bg-sidebar text-white px-4 py-3 mb-4 flex flex-wrap items-baseline justify-between gap-2">
@@ -564,6 +576,7 @@ export default function ReportOnlineSales({ section, platforms, taken, net, week
                         claims={forPlatform(byKind('refund_claim'), p)}
                         weekStart={weekStart}
                         canEdit={canEdit}
+                        fourWeeks={fourWeeks}
                         {...handlers}
                     />
                 ))}

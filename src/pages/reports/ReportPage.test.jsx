@@ -479,7 +479,9 @@ describe('a monthly report', () => {
     }
     const asked = () => db.from.mock.calls.map(c => c[0])
 
-    it('adds up its four weeks and reads nothing a week reads', async () => {
+    // Its charts are a week's, so it reads the platforms and a year of days
+    // for them, and nothing else a week reads.
+    it('adds up its four weeks and reads nothing a week reads but the charts', async () => {
         answer({ head: MONTH, reports: weeks() })
         db.from.mockClear()
         renderReport()
@@ -487,7 +489,8 @@ describe('a monthly report', () => {
         expect(screen.getByText(/Weeks 40 to 43/)).toBeInTheDocument()
         expect(screen.getByText('€10,000.00')).toBeInTheDocument()
         expect(screen.getByText('Made from')).toBeInTheDocument()
-        for (const table of ['sales_platforms', 'invoice_lines', 'employees', 'cost_target_overrides', 'allergen_sheet_prints']) {
+        expect(asked()).toContain('sales_platforms')
+        for (const table of ['invoice_lines', 'employees', 'cost_target_overrides', 'allergen_sheet_prints']) {
             expect(asked()).not.toContain(table)
         }
     })
@@ -499,7 +502,8 @@ describe('a monthly report', () => {
         expect(screen.getByRole('button', { name: 'Publish and send' })).toBeDisabled()
     })
 
-    it("freezes the four weeks added up, with week 4's charts, and draws none of its own", async () => {
+    // His of 16 November 2026: drawn the way a week is, charts included.
+    it("freezes the four weeks added up, and draws its own charts rather than reusing week 4's", async () => {
         answer({ head: MONTH, reports: weeks() })
         confirmed.mockClear()
         db.functions.invoke.mockClear()
@@ -516,7 +520,6 @@ describe('a monthly report', () => {
         expect(patch.status).toBe('published')
         expect(patch.figures.net).toBe(10000)
         expect(patch.figures.fourWeeks.weeks.map(w => w.week_start)).toEqual(STARTS)
-        expect(patch.charts).toEqual({ sales: 'https://x.test/2026-10-25-sales.png' })
-        expect(db.storage.from).not.toHaveBeenCalled()
+        expect(patch.charts?.sales).not.toBe('https://x.test/2026-10-25-sales.png')
     })
 })

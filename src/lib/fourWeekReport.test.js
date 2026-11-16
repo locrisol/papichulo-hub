@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import {
     fourWeeksOf, monthlyWeeks, monthlyDates, fourWeekFigures, fourWeekBlockers, fourWeekWarnings, sentAgain,
-    weeksToday, FOUR_WEEK_ANCHOR, FIRST_MONTHLY, MONEY_KEYS,
+    weeksToday, FOUR_WEEK_ANCHOR, FIRST_MONTHLY, MONEY_KEYS, fourWeekOnlineItems,
 } from '@/lib/fourWeekReport'
 import { weekNumber } from '@/lib/dates'
 
@@ -223,9 +223,42 @@ describe('the lines under the figures', () => {
         expect(f.fourWeeks.online).toEqual([{
             id: 'd',
             rating: { from: 4.4, to: 4.7 },
-            reviews: { count: 4, stars: { 2: 1, 5: 3 } },
-            refunds: { count: 2, money: 19.75 },
+            reviews: {
+                count: 4,
+                stars: { 2: 1, 5: 3 },
+                lines: [{ stars: 5, count: 3, note: '' }, { stars: 2, count: 1, note: 'Cold' }],
+            },
+            refunds: {
+                count: 2,
+                money: 19.75,
+                lines: [{ amount: 12.5, note: '', claim: 'none' }, { amount: 7.25, note: '', claim: 'none' }],
+            },
         }])
+    })
+
+    // His of 16 November 2026: line by line, never run together.
+    it('keeps every review somebody wrote about on its own line, and adds up the rest by stars', () => {
+        const said = (stars, count, note) => ({ kind: 'review', key: 'd', meta: { stars, count }, note })
+        const lines = [[said(5, 2), said(3, 1, 'Slow')], [said(5, 1)], [said(5, 1, 'Lovely')], [said(4, 1)]]
+        const reviewed = weeks.map((w, i) => ({ ...w, sections: online(lines[i]) }))
+        expect(fourWeekFigures(reviewed).fourWeeks.online.find(o => o.id === 'd').reviews.lines).toEqual([
+            { stars: 5, count: 3, note: '' },
+            { stars: 5, count: 1, note: 'Lovely' },
+            { stars: 4, count: 1, note: '' },
+            { stars: 3, count: 1, note: 'Slow' },
+        ])
+    })
+
+    it('gives the page and the mail the four weeks as the items a week has', () => {
+        const items = fourWeekOnlineItems(f.fourWeeks.online)
+        expect(items.map(i => [i.kind, i.amount ?? i.meta?.stars, i.carried_from ?? i.note ?? null])).toEqual([
+            ['rating', 4.7, 4.4],
+            ['review', 5, ''],
+            ['review', 2, 'Cold'],
+            ['refund', 12.5, ''],
+            ['refund', 7.25, ''],
+        ])
+        expect(new Set(items.map(i => i.id)).size).toBe(items.length)
     })
 })
 

@@ -1320,50 +1320,37 @@ function monthlyProfitLoss(section, f, charts) {
         + comments(sectionComments(section))
 }
 
-// Each online platform over the four weeks: what it took and cost, its rating
-// at the end against where it started, its reviews by stars and its refunds.
-// Counts and money only; each week's notes are in its own report.
-function monthlyOnline(section, f, charts) {
-    const platforms = platformsIn(f, 'online_platform')
-    const summary = new Map((f.fourWeeks.online || []).map(o => [o.id, o]))
-    const change = 'font-size:13px;font-weight:400;'
-
-    const blocks = platforms.map(platform => {
-        const s = summary.get(platform.id)
-        const r = s?.rating
-        const moved = r?.from != null && r?.to != null && Math.abs(r.to - r.from) >= 0.005
-        const rows = [
-            line({ inset: 14,
-                label: 'Delivery cost' + (platform.rate != null ? small(`${pct(platform.rate)} of what it took`) : ''),
-                value: money(platform.cost),
-            }),
-            line({ inset: 14,
-                label: 'Overall rating',
-                value: r?.to == null
-                    ? `<span style="color:${MUTED};">not recorded</span>`
-                    : `${num(r.to).toFixed(1)}&nbsp;out&nbsp;of&nbsp;5`
-                        + (moved
-                            ? `<br /><span style="color:${r.to > r.from ? GREEN : RED};${change}">(${r.to > r.from ? 'up' : 'down'} from ${num(r.from).toFixed(1)})</span>`
-                            : ''),
-            }),
-            subHeading(s?.reviews?.count ? `Reviews: ${s.reviews.count}` : 'Reviews: none'),
-            ...Object.entries(s?.reviews?.stars || {})
-                .sort((a, b) => num(b[0]) - num(a[0]))
-                .map(([n, count]) => line({ inset: 14,
-                    label: `<span style="color:${starColour(n)};font-size:16px;">${stars(n)}</span>&nbsp;&times;&nbsp;${count}`,
-                    value: '',
-                })),
-            subHeading(s?.refunds?.count ? `Refunds: ${s.refunds.count}` : 'Refunds: none'),
-            ...(s?.refunds?.count ? [line({ inset: 14, label: 'Refunded', value: negative(s.refunds.money), tone: RED })] : []),
-        ]
-        return platformFrame(platform, rows, noteFor(section, platform.id), pct(netShare(platform.taken, f)))
-    })
-
-    return heading(section.title, section.number)
-        + chart(charts.online, '', 'What each platform took, week by week.')
-        + (blocks.length ? onlineTotal(f) + blocks.join('') : note('No online platforms took anything in these four weeks.'))
-        + comments(sectionComments(section))
+// The four weeks' ratings, reviews and refunds as the items a week's online
+// section holds, so the monthly mail draws them with the week's own platform
+// block, one review or refund a line in its colours (his, 16 November 2026).
+// The same as fourWeekOnlineItems in the app's fourWeekReport.js, which this
+// function cannot import; a test holds the two to the same answer. A monthly
+// report frozen before the lines were kept has its reviews by stars only.
+export function fourWeekOnlineItems(online = []) {
+    const items = []
+    for (const o of online || []) {
+        if (o.rating) {
+            items.push({ id: `rating-${o.id}`, kind: 'rating', key: o.id, amount: o.rating.to, carried_from: o.rating.from })
+        }
+        const reviews = o.reviews?.lines
+            || Object.entries(o.reviews?.stars || {})
+                .map(([n, count]) => ({ stars: num(n), count, note: '' }))
+                .sort((x, y) => y.stars - x.stars)
+        reviews.forEach((r, i) => items.push({
+            id: `review-${o.id}-${i}`, kind: 'review', key: o.id, note: r.note, meta: { stars: r.stars, count: r.count },
+        }))
+        ;(o.refunds?.lines || []).forEach((r, i) => items.push({
+            id: `refund-${o.id}-${i}`, kind: 'refund', key: o.id, amount: r.amount, note: r.note, meta: { claim: r.claim },
+        }))
+    }
+    return items
 }
+
+// A monthly report's online section with the four weeks' lines in it.
+const withFourWeeks = (section, f) => ({
+    ...section,
+    items: [...(section?.items || []), ...fourWeekOnlineItems(f?.fourWeeks?.online)],
+})
 
 // ---------------------------------------------------------------------------
 // Prices and suppliers
@@ -2069,7 +2056,7 @@ export function reportEmail({
     }
     if (monthly) {
         known.profit_loss = s => monthlyProfitLoss(s, f, charts)
-        known.online_sales = s => monthlyOnline(s, f, charts)
+        known.online_sales = s => platformSection(withFourWeeks(s, f), f, charts, 'online_platform', 'online')
         known.marketing = s => ownSection(s, true)
     }
     const own = s => ownSection(s, monthly)
@@ -2205,7 +2192,8 @@ function plainText({ report, restaurant, sections, figures: f, publisher, appUrl
         out.push('')
     }
 
-    for (const section of [...sections].sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0))) {
+    for (const listed of [...sections].sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0))) {
+        const section = monthly && listed.key === 'online_sales' ? withFourWeeks(listed, f) : listed
         out.push(section.title.toUpperCase())
 
         if (section.key === 'sales_costs') {
@@ -2228,25 +2216,6 @@ function plainText({ report, restaurant, sections, figures: f, publisher, appUrl
                 + (d.rate != null ? ` of ${money(d.taken)} online sales${salesDays(f) ? `, ${salesDays(f)}` : ''}` : ''))
             if (statementDays(f)) out.push(`    ${statementDays(f)}`)
             out.push(share('Net earnings', f.earnings, f.earningsPct))
-        } else if (section.key === 'online_sales' && monthly) {
-            const summary = new Map((f.fourWeeks.online || []).map(o => [o.id, o]))
-            const total = platformsIn(f, 'online_platform').reduce((t, p) => t + num(p.taken), 0)
-            out.push(share('Online sales', total, netShare(total, f)))
-            for (const platform of platformsIn(f, 'online_platform')) {
-                const s = summary.get(platform.id)
-                const r = s?.rating
-                out.push(share(platform.name, platform.taken, netShare(platform.taken, f)))
-                out.push(`    Delivery cost: ${money(platform.cost)}${platform.rate != null ? ` (${pct(platform.rate)} of what it took)` : ''}`)
-                out.push('    Overall rating: ' + (r?.to == null ? 'not recorded'
-                    : `${num(r.to).toFixed(1)} out of 5`
-                        + (r.from != null && Math.abs(r.to - r.from) >= 0.005 ? ` (${r.to > r.from ? 'up' : 'down'} from ${num(r.from).toFixed(1)})` : '')))
-                out.push(`    Reviews: ${s?.reviews?.count || 'none'}`)
-                for (const [n, count] of Object.entries(s?.reviews?.stars || {}).sort((a, b) => num(b[0]) - num(a[0]))) {
-                    out.push(`      ${n} star x ${count}`)
-                }
-                out.push(`    Refunds: ${s?.refunds?.count ? `${s.refunds.count}, ${negative(s.refunds.money)}` : 'none'}`)
-                out.push(...commentText(noteFor(section, platform.id), '    ', false))
-            }
         } else if (section.key === 'profit_loss') {
             const shown = overheadsToShow(of(section, 'overhead'))
             for (const item of shown.lines) {

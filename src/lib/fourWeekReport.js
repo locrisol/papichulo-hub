@@ -25,7 +25,7 @@
 
 import { addDays, weekStartOf, daysBetween, weekNumber, shortDate } from '@/lib/dates'
 import { num, round2, fmtMoney } from '@/lib/format'
-import { sharesFrom, figureGaps, platformShare, reportFigures, dayWords } from '@/lib/weeklyReport'
+import { sharesFrom, figureGaps, platformShare, reportFigures, dayWords, claimState } from '@/lib/weeklyReport'
 
 export const FOUR_WEEK_ANCHOR = '2026-10-04'
 export const FOUR_WEEK_DAYS = 28
@@ -213,8 +213,9 @@ function overheadLines(sorted) {
 }
 
 // Each online platform over the four weeks: its rating at the end against
-// where it started, how many reviews by stars, and the refunds. Counts and
-// money, never the notes, which are each week's own.
+// where it started, its reviews and its refunds. The counts, and the lines the
+// page and the mail draw the way a week does, one review or refund a line in
+// its colours (his, 16 November 2026: not all run together on one line).
 function onlineSummary(sorted, sent) {
     const ids = [...new Set(sent.flatMap(f => (f.platforms || []).filter(p => p.bucket === 'online_platform').map(p => p.id)))]
     const firstWeek = sorted[0] || {}
@@ -229,25 +230,60 @@ function onlineSummary(sorted, sent) {
         let reviews = 0
         let refunds = 0
         let money = 0
+        const quiet = {}
+        const said = []
+        const refundLines = []
         for (const week of sorted) {
             for (const r of itemsOf(week, 'online_sales', 'review').filter(i => i.key === id)) {
                 const count = num(r.meta?.count) || 1
                 reviews += count
                 const s = num(r.meta?.stars)
                 if (s) stars[s] = (stars[s] || 0) + count
+                const note = String(r.note || '').trim()
+                if (note) said.push({ stars: s, count, note })
+                else quiet[s] = (quiet[s] || 0) + count
             }
             for (const r of itemsOf(week, 'online_sales', 'refund').filter(i => i.key === id)) {
                 refunds += 1
                 money += round2(r.amount)
+                refundLines.push({ amount: round2(r.amount), note: String(r.note || '').trim(), claim: claimState(r) })
             }
         }
+        // A line for each number of stars nobody wrote about, added up over
+        // the four weeks, and every review somebody did write about on its
+        // own, most stars first.
+        const reviewLines = [
+            ...Object.entries(quiet).map(([s, count]) => ({ stars: num(s), count, note: '' })),
+            ...said,
+        ].sort((a, b) => b.stars - a.stars || (a.note ? 1 : 0) - (b.note ? 1 : 0))
         return {
             id,
             rating: to == null && from == null ? null : { from: from == null ? null : num(from), to: to == null ? null : num(to) },
-            reviews: { count: reviews, stars },
-            refunds: { count: refunds, money: round2(money) },
+            reviews: { count: reviews, stars, lines: reviewLines },
+            refunds: { count: refunds, money: round2(money), lines: refundLines },
         }
     })
+}
+
+// The four weeks' ratings, reviews and refunds as the items a week's online
+// section holds, so the monthly report draws them with the week's own blocks.
+// The rating is the one at the end, carried from the one before the four
+// weeks, so it says how it moved over them. Built from what onlineSummary
+// froze, so a sent monthly report shows what it was sent with.
+export function fourWeekOnlineItems(online = []) {
+    const items = []
+    for (const o of online) {
+        if (o.rating) {
+            items.push({ id: `rating-${o.id}`, kind: 'rating', key: o.id, amount: o.rating.to, carried_from: o.rating.from })
+        }
+        ;(o.reviews?.lines || []).forEach((r, i) => items.push({
+            id: `review-${o.id}-${i}`, kind: 'review', key: o.id, note: r.note, meta: { stars: r.stars, count: r.count },
+        }))
+        ;(o.refunds?.lines || []).forEach((r, i) => items.push({
+            id: `refund-${o.id}-${i}`, kind: 'refund', key: o.id, amount: r.amount, note: r.note, meta: { claim: r.claim },
+        }))
+    }
+    return items
 }
 
 // The four weeks as they stand today, from the till, the invoices and the
