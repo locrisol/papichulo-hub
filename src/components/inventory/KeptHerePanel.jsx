@@ -22,7 +22,7 @@ export default function KeptHerePanel({ product, restaurant }) {
         if (!productId || !restaurantId) return
         let live = true
         supabase.from('restaurant_kept_in')
-            .select('section, also_in')
+            .select('section')
             .eq('restaurant_id', restaurantId).eq('product_id', productId)
             .maybeSingle()
             .then(({ data, error: readError }) => {
@@ -35,12 +35,12 @@ export default function KeptHerePanel({ product, restaurant }) {
 
     // Shown straight away and put back if the save fails, so a second tap
     // works from what is on screen.
-    async function change(next) {
+    async function change(section) {
         const before = kept
-        setKept(next)
+        setKept({ section })
         setSaving(true)
         setError('')
-        const { error: saveError } = await saveKeptHere({ restaurantId, product, kept: next })
+        const { error: saveError } = await saveKeptHere({ restaurantId, product, kept: section })
         setSaving(false)
         if (saveError) { setKept(before); setError(friendlyError(saveError)); return }
         setSavedAt(new Date())

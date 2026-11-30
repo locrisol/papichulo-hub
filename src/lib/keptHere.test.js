@@ -16,48 +16,41 @@ vi.mock('@/lib/supabase', async () => ({
     supabase: new Proxy({}, { get: (_, k) => db[k] }),
 }))
 
-const { ownPlaces, keptAt, samePlaces, saveKeptHere } = await import('./keptHere')
+const { ownPlace, keptAt, saveKeptHere } = await import('./keptHere')
 
-const TACOS = { id: 'p1', section: 'Freezer', also_in: ['Cold Room'] }
+const TACOS = { id: 'p1', section: 'Freezer' }
 
 beforeEach(() => { queries = [] })
 
 describe('where a product is kept', () => {
-    it('is the product\'s own section and Also in until the restaurant says otherwise', () => {
-        expect(ownPlaces(TACOS)).toEqual({ section: 'Freezer', also_in: ['Cold Room'] })
-        expect(keptAt(TACOS, null)).toEqual({ section: 'Freezer', also_in: ['Cold Room'] })
+    it("is the product's own section until the restaurant says otherwise", () => {
+        expect(ownPlace(TACOS)).toBe('Freezer')
+        expect(keptAt(TACOS, null)).toBe('Freezer')
     })
 
-    it('is the restaurant\'s own when it has said', () => {
-        expect(keptAt(TACOS, { section: 'Dry', also_in: [] })).toEqual({ section: 'Dry', also_in: [] })
-    })
-
-    // Two ways of saying the same thing are the same thing.
-    it('drops the main place from the others and puts them in the order the store is walked', () => {
-        expect(keptAt(TACOS, { section: 'Dry', also_in: ['Cleaning', 'Dry', 'Freezer'] }))
-            .toEqual({ section: 'Dry', also_in: ['Freezer', 'Cleaning'] })
-        expect(samePlaces({ section: 'Dry', also_in: ['Cleaning', 'Freezer'] }, { section: 'Dry', also_in: ['Freezer', 'Cleaning', 'Dry'] }))
-            .toBe(true)
-        expect(samePlaces({ section: 'Dry', also_in: [] }, { section: 'Freezer', also_in: [] })).toBe(false)
+    it("is the restaurant's own when it has said", () => {
+        expect(keptAt(TACOS, { section: 'Dry' })).toBe('Dry')
     })
 })
 
 describe('saving where a restaurant keeps it', () => {
-    it('writes the restaurant\'s row when it is not the product\'s own', async () => {
-        const { error } = await saveKeptHere({ restaurantId: 'r1', product: TACOS, kept: { section: 'Cold Room', also_in: ['Freezer'] } })
+    it("writes the restaurant's row, with only its place, when it is not the product's own", async () => {
+        const { error } = await saveKeptHere({ restaurantId: 'r1', product: TACOS, kept: 'Cold Room' })
         expect(error).toBeNull()
+        expect(queries).toHaveLength(1)
         const [{ table, q }] = queries
         expect(table).toBe('restaurant_kept_in')
         expect(q.upsert).toHaveBeenCalledWith(
-            { restaurant_id: 'r1', product_id: 'p1', section: 'Cold Room', also_in: ['Freezer'] },
+            { restaurant_id: 'r1', product_id: 'p1', section: 'Cold Room' },
             { onConflict: 'restaurant_id,product_id' },
         )
         expect(q.delete).not.toHaveBeenCalled()
     })
 
     // So the product goes back to following its own section.
-    it('takes the row away when it is the product\'s own again', async () => {
-        await saveKeptHere({ restaurantId: 'r1', product: TACOS, kept: { section: 'Freezer', also_in: ['Cold Room'] } })
+    it("takes the row away when it is the product's own again", async () => {
+        await saveKeptHere({ restaurantId: 'r1', product: TACOS, kept: 'Freezer' })
+        expect(queries).toHaveLength(1)
         const [{ q }] = queries
         expect(q.delete).toHaveBeenCalled()
         expect(q.eq).toHaveBeenCalledWith('restaurant_id', 'r1')

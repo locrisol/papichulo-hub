@@ -535,14 +535,33 @@ const noteWords = item => (item?.meta?.rich ? richWords(item.note) : item?.note 
 
 // A comment is a card on the report and a card here, so a section with four of
 // them reads as four remarks rather than one long paragraph.
+//
+// Red, with a bar down the side and the word Comment over it, where it was
+// written (his, 29 November 2026: in the cream of the page they were being
+// missed, and he wanted them to stand out in place). The same reds as the
+// Hub's commentCard.
+const NOTE_BAR = '#DC2626'
+const NOTE_WASH = '#FEF2F2'
+const NOTE_EDGE = '#FECACA'
+const NOTE_INK = RED
+
+const noteLabel = words => `<div style="font-size:11.5px;font-weight:700;letter-spacing:.1em;
+    text-transform:uppercase;color:${NOTE_INK};">${words}</div>`
+
+function noteCard(inner, small = false) {
+    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+            bgcolor="${NOTE_WASH}" style="background:${NOTE_WASH};border:1px solid ${NOTE_EDGE};border-left:4px solid ${NOTE_BAR};border-radius:8px;">
+            <tr><td style="padding:${small ? '9px 12px' : '12px 14px'};">${inner}</td></tr>
+        </table>`
+}
+
+const noteBody = item => `<div style="margin-top:4px;font-size:15px;line-height:1.55;color:${INK};${BREAKS}">`
+    + `${item.label ? `<strong>${escapeHtml(item.label)}.</strong>&nbsp;` : ''}${noteHtml(item)}</div>`
+
 function comments(items) {
     if (items.length === 0) return ''
-    return items.map(item => `<tr><td style="padding:8px ${SIDE}px 0;">
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
-            style="background:${CREAM};border-radius:8px;">
-            <tr><td style="padding:11px 13px;font-size:13.5px;
-                line-height:1.55;color:${INK};${BREAKS}">${item.label ? `<strong>${escapeHtml(item.label)}.</strong>&nbsp;` : ''}${noteHtml(item)}</td></tr>
-        </table>
+    return items.map(item => `<tr><td style="padding:10px ${SIDE}px 0;">
+        ${noteCard(noteLabel('Comment') + noteBody(item))}
     </td></tr>`).join('')
 }
 
@@ -926,7 +945,9 @@ function onlineTotal(f) {
 }
 
 // A platform's block: its colour down the edge, its name and what it took on
-// top, its lines under, and the note on it last. Weekly and monthly alike.
+// top, its lines under, and the note on it last, as a comment card like any
+// other, smaller (it was grey and small, the quietest thing in the section).
+// Weekly and monthly alike.
 function platformFrame(platform, rows, remark, share = null) {
     const mark = platform.mark || platform.colour || MUTED
     return `<tr><td style="padding:14px ${SIDE}px 0;">
@@ -946,7 +967,8 @@ function platformFrame(platform, rows, remark, share = null) {
             ${rows.length || remark ? `<tr><td style="padding:0 0 4px;">
                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
                     style="border-collapse:collapse;">${rows.join('')}</table>
-                ${remark ? `<div style="padding:12px 14px 8px;font-size:13px;line-height:1.55;color:${MUTED};${BREAKS}">${noteHtml(remark)}</div>` : ''}
+                ${remark ? `<div style="padding:10px 14px 10px;">${noteCard(noteLabel('Comment')
+                    + `<div style="margin-top:3px;font-size:14px;line-height:1.55;color:${INK};${BREAKS}">${noteHtml(remark)}</div>`, true)}</div>` : ''}
             </td></tr>` : ''}
         </table>
     </td></tr>`
@@ -2136,11 +2158,20 @@ function typed(text, indent) {
     return String(text).split(/\r?\n/).map(l => indent + l)
 }
 
+// A comment in plain text, which has no colour to stand out with, so it says
+// what it is in capitals at the start (his, 29 November 2026). A platform's
+// remark carries the platform's name as its label, and the name is the line
+// just above, so it is said once.
+function commentText(comment, indent, label = true) {
+    const words = comment ? noteWords(comment) : ''
+    if (!String(words).trim()) return []
+    return typed(`COMMENT: ${label && comment.label ? comment.label + '. ' : ''}${words}`, indent)
+}
+
 // A section's own comments, one after another, the way the plain text says
 // them wherever they go.
 function commentLines(section) {
-    return sectionComments(section)
-        .flatMap(comment => typed(`${comment.label ? comment.label + '. ' : ''}${noteWords(comment)}`, '  '))
+    return sectionComments(section).flatMap(comment => commentText(comment, '  '))
 }
 
 function plainText({ report, restaurant, sections, figures: f, publisher, appUrl, changes, isTest, correction }) {
@@ -2214,7 +2245,7 @@ function plainText({ report, restaurant, sections, figures: f, publisher, appUrl
                     out.push(`      ${n} star x ${count}`)
                 }
                 out.push(`    Refunds: ${s?.refunds?.count ? `${s.refunds.count}, ${negative(s.refunds.money)}` : 'none'}`)
-                out.push(...typed(noteWords(noteFor(section, platform.id)), '    '))
+                out.push(...commentText(noteFor(section, platform.id), '    ', false))
             }
         } else if (section.key === 'profit_loss') {
             const shown = overheadsToShow(of(section, 'overhead'))
@@ -2279,7 +2310,7 @@ function plainText({ report, restaurant, sections, figures: f, publisher, appUrl
                         + `week of ${dayMonth(claim.opened_on)} (${CLAIM_WORDS[answer]})`)
                 }
 
-                out.push(...typed(noteWords(noteFor(section, platform.id)), '    '))
+                out.push(...commentText(noteFor(section, platform.id), '    ', false))
             }
         } else if (section.key === 'people_ops') {
             for (const [state, title] of [

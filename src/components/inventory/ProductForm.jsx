@@ -28,7 +28,8 @@ import KeptHereFields from '@/components/inventory/KeptHereFields'
 
 // The five places, in the order the store is walked. The database has the same
 // list twice over, as a check on products.section and as a check on
-// products.also_in, so anything added here has to go in a migration first.
+// restaurant_kept_in.section, so anything added here has to go in a migration
+// first.
 const SECTIONS = ['Freezer', 'Cold Room', 'Dry', 'Packaging', 'Cleaning']
 
 
@@ -253,11 +254,10 @@ export default function ProductForm({
         </p>
       </div>
 
-      {/* Where it turns up on a stock take here. Not a second section: the
-          section above is what the product is, and the costing and the
-          reports read that and only that. This is where somebody with a
-          clipboard finds it: tacos live in the freezer with two boxes
-          defrosting in the cold room. Each restaurant says its own. */}
+      {/* Where it is counted on a stock take here, the one place somebody
+          with a clipboard finds it. Not a second section: the section above
+          is what the product is, and the costing and the reports read that
+          and only that. Each restaurant says its own. */}
       <div className="mb-4">
         <KeptHereFields
           restaurantName={restaurantName}

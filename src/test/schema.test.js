@@ -279,7 +279,7 @@ describe('what staff are given of the products', () => {
         expect(view, 'staff_products is not in schema.sql').toContain('"public"."products"')
         const columns = [...view.slice(0, view.indexOf('FROM')).matchAll(/"p"\."(\w+)"/g)].map(m => m[1])
         expect(columns.sort()).toEqual([
-            'also_in', 'batch_yield', 'category', 'held_for', 'id', 'is_active', 'is_mix', 'name', 'section', 'unit',
+            'batch_yield', 'category', 'held_for', 'id', 'is_active', 'is_mix', 'name', 'section', 'unit',
         ])
         expect(view).toContain('( SELECT "public"."get_my_role"() ) IS NOT NULL')
         readOnlyForStaff('staff_products')
@@ -613,12 +613,13 @@ describe('where a restaurant keeps a product', () => {
     const start = schema.indexOf('create table if not exists public.restaurant_kept_in (')
     const table = start === -1 ? '' : schema.slice(start, schema.indexOf(');', start))
 
-    it('is a table of one row per restaurant and product, in the five places only', () => {
+    // One place (his, 29 November 2026): the section, and nothing else.
+    it('is a table of one row per restaurant and product, one of the five places', () => {
         expect(table, 'restaurant_kept_in is not a table in schema.sql').not.toBe('')
         expect(schema).not.toMatch(/create or replace view public\.restaurant_kept_in/)
         expect(table).toContain('unique (restaurant_id, product_id)')
         expect(table).toContain("check (section in ('Freezer', 'Cold Room', 'Dry', 'Packaging', 'Cleaning'))")
-        expect(table).toContain('check (not (section = any (also_in)))')
+        expect(table).not.toContain('also_in')
     })
 
     it('is read by everybody who counts at their own restaurant, and changed by its managers', () => {
@@ -778,6 +779,13 @@ describe('what is gone', () => {
 
     it('has no allergens_changed_at, the date the sheet was once judged by', () => {
         expect(schema).not.toContain('allergens_changed_at')
+    })
+
+    // Migration 017, 29 November 2026: a product is kept and counted in one
+    // place, so nothing says a second.
+    it('has no Also in, on a product or at a restaurant', () => {
+        expect(schema).not.toContain('also_in')
+        expect(schema).not.toContain('products_also_in_known')
     })
 })
 

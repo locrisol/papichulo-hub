@@ -208,6 +208,16 @@ export const urgentNote = 'text-sm text-red-800 bg-red-50 border border-red-200 
 // worked on.
 export const infoNote = 'text-sm text-blue-900 bg-blue-50 border border-blue-200 rounded-lg p-3'
 
+// A comment on a report, on its own card wherever it is written (his, 29
+// November 2026: in the cream of the page they were being missed, and he
+// wanted them to stand out where they are rather than gathered somewhere
+// else). Red with a bar down the side, and the word Comment over it in red 700,
+// about 6 to 1 on the pale red. The speech bubble beside it (CommentMark) is
+// what tells it apart from a figure over target, which is red too. The mail
+// draws the same card in the same reds.
+export const commentCard = 'rounded-lg border border-red-200 border-l-4 border-l-red-600 bg-red-50'
+export const commentLabel = 'text-xs font-bold uppercase tracking-wider text-red-700'
+
 // The label over a box. Muted, which is the app's one quiet text colour.
 // gray-500 was a second grey doing the same job.
 export const labelClass = 'text-xs text-muted mb-1 block'

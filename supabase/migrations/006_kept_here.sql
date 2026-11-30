@@ -53,7 +53,15 @@ create table if not exists public.restaurant_kept_in (
 
 comment on table public.restaurant_kept_in is 'Where a restaurant keeps a product, when that is not simply the product''s own section and Also in: the main place first on the stock take, and the other places it is also counted in. One row per restaurant and product, changed only by that restaurant''s managers. No row means the product''s own. It carries no supplier, code or price, because staff read it to count.';
 comment on column public.restaurant_kept_in.section is 'Where this restaurant mainly keeps it, which is where the stock take lists it first.';
-comment on column public.restaurant_kept_in.also_in is 'The other places this restaurant keeps it in, each counted on the stock take as well.';
+-- Only while the column is there: 017 drops it, and npm run db:local runs
+-- this file again on top of a schema.sql that no longer has it.
+do $$
+begin
+    if exists (select 1 from information_schema.columns
+                where table_schema = 'public' and table_name = 'restaurant_kept_in' and column_name = 'also_in') then
+        comment on column public.restaurant_kept_in.also_in is 'The other places this restaurant keeps it in, each counted on the stock take as well.';
+    end if;
+end $$;
 
 create index if not exists idx_restaurant_kept_in_product on public.restaurant_kept_in (product_id);
 

@@ -92,10 +92,10 @@ describe('a super admin counting the last product before closing', () => {
 
 // Where Point Campus keeps it is its own. A line added here used to go under
 // the product's section, so cheese kept in the freezer here went into the
-// Cold Room and was then flagged as counted in one place only.
+// Cold Room.
 describe('a product kept somewhere else here', () => {
     it("is listed and counted under Point Campus's own place", async () => {
-        tables.restaurant_kept_in = [{ restaurant_id: 'r1', product_id: 'p1', section: 'Freezer', also_in: [] }]
+        tables.restaurant_kept_in = [{ restaurant_id: 'r1', product_id: 'p1', section: 'Freezer' }]
         const clicker = open()
         expect(await screen.findByText(/Freezer · KG/)).toBeInTheDocument()
         await clicker.click(screen.getByText('Cheddar'))

@@ -1,48 +1,38 @@
 // Where a restaurant keeps a product: each restaurant's own business, so
 // Point Campus moving the tortillas to the freezer does not move them at Dun
 // Laoghaire (his decision of 18 October 2026). One restaurant_kept_in row
-// says it, and only where it is not the product's own section and Also in.
-// With no row a restaurant keeps the product where the product says, and
-// goes on following its section if that changes.
+// says it, and only where it is not the product's own section. With no row a
+// restaurant keeps the product where its section says, and goes on following
+// its section if that changes.
+//
+// One place, which is where the stock take lists it and where it is counted
+// (his, 29 November 2026). Guacamole is counted once, under Freezer, even
+// with a tub in the fridge.
 
 import { supabase } from '@/lib/supabase'
 import { PLACES } from '@/lib/brandVersions'
 
-// The other places, without the main one, each once, in the order the store
-// is walked, so two ways of saying the same thing compare equal.
-function others(section, alsoIn) {
-    return PLACES.filter(place => place !== section && (alsoIn || []).includes(place))
-}
-
 // Where every restaurant keeps a product until it says otherwise.
-export function ownPlaces(product) {
-    const section = product?.section || PLACES[0]
-    return { section, also_in: others(section, product?.also_in) }
+export function ownPlace(product) {
+    return product?.section || PLACES[0]
 }
 
-// Where this restaurant keeps it: its row, or the product's own.
+// Where this restaurant keeps it: its row's place, or the product's own.
 export function keptAt(product, row) {
-    return row ? { section: row.section, also_in: others(row.section, row.also_in) } : ownPlaces(product)
-}
-
-export function samePlaces(a, b) {
-    const x = keptAt(null, a)
-    const y = keptAt(null, b)
-    return x.section === y.section && x.also_in.join() === y.also_in.join()
+    return row?.section || ownPlace(product)
 }
 
 // Saves where a restaurant keeps a product: a row when it is not the
-// product's own, and no row when it is, so the product goes back to
+// product's own place, and no row when it is, so the product goes back to
 // following its section. Returns { error }.
 export async function saveKeptHere({ restaurantId, product, kept }) {
-    const wanted = keptAt(null, kept)
-    if (samePlaces(wanted, ownPlaces(product))) {
+    if (!kept || kept === ownPlace(product)) {
         const { error } = await supabase.from('restaurant_kept_in')
             .delete().eq('restaurant_id', restaurantId).eq('product_id', product.id)
         return { error }
     }
     const { error } = await supabase.from('restaurant_kept_in')
-        .upsert({ restaurant_id: restaurantId, product_id: product.id, ...wanted },
+        .upsert({ restaurant_id: restaurantId, product_id: product.id, section: kept },
             { onConflict: 'restaurant_id,product_id' })
     return { error }
 }

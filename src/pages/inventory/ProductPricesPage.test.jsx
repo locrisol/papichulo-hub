@@ -350,23 +350,24 @@ describe('where it is kept here', () => {
         expect(await keptBox()).toHaveValue('Cold Room')
     })
 
+    // One place (his, 29 November 2026), with nothing to say a second.
     it("saves Point Campus's own as soon as it is changed", async () => {
         const clicker = userEvent.setup()
         open()
         await clicker.selectOptions(await keptBox(), 'Freezer')
-        await clicker.click(screen.getByRole('button', { name: 'Dry' }))
-        await waitFor(() => expect(written.filter(w => w.how === 'upsert')).toHaveLength(2))
-        expect(written.at(-1)).toEqual({
+        await waitFor(() => expect(written.filter(w => w.how === 'upsert')).toHaveLength(1))
+        expect(written.filter(w => w.table === 'restaurant_kept_in')).toEqual([{
             table: 'restaurant_kept_in', how: 'upsert',
-            row: { restaurant_id: 'r1', product_id: 'p1', section: 'Freezer', also_in: ['Dry'] },
+            row: { restaurant_id: 'r1', product_id: 'p1', section: 'Freezer' },
             options: { onConflict: 'restaurant_id,product_id' },
-        })
+        }])
         expect(await screen.findByText(/Saved at/)).toBeInTheDocument()
+        expect(screen.queryByText('Also kept in')).toBeNull()
     })
 
     // So it follows the product's section again if that changes.
     it("forgets Point Campus's own once it is back to the product's", async () => {
-        tables.restaurant_kept_in = [{ restaurant_id: 'r1', product_id: 'p1', section: 'Freezer', also_in: [] }]
+        tables.restaurant_kept_in = [{ restaurant_id: 'r1', product_id: 'p1', section: 'Freezer' }]
         const clicker = userEvent.setup()
         open()
         await waitFor(async () => expect(await keptBox()).toHaveValue('Freezer'))
