@@ -1854,7 +1854,7 @@ describe('escapeLines', () => {
                 : s)),
         })
         expect(typed.html).toContain('First line<br />Second line')
-        expect(typed.text).toContain('  First line\n  Second line')
+        expect(typed.text).toContain('  COMMENT: First line\n  Second line')
     })
 
     // The plain copy printed these line by line and the HTML ran them into one.
@@ -1978,7 +1978,7 @@ describe('long typed text', () => {
                 ? { ...s, items: [{ kind: 'comment', note: url, sort_order: 0 }] }
                 : s)),
         })
-        const cell = mail.html.match(new RegExp(`<td style="([^"]*)">${url}</td>`))
+        const cell = mail.html.match(new RegExp(`<div style="([^"]*)">${url}</div>`))
         expect(cell).not.toBeNull()
         expect(cell[1]).toContain('word-break:break-word;')
         expect(cell[1]).toContain('overflow-wrap:anywhere;')
@@ -2042,8 +2042,18 @@ describe('the plain copy says what the HTML says', () => {
     })
 
     it('keeps a comment label and a platform remark', () => {
-        expect(mail.text).toContain('  Flyers. Out on Friday')
-        expect(mail.text).toContain('    Tablet was offline Sunday')
+        expect(mail.text).toContain('  COMMENT: Flyers. Out on Friday')
+        expect(mail.text).toContain('    COMMENT: Tablet was offline Sunday')
+    })
+
+    // A platform's remark was grey and small, the quietest thing in its
+    // section. It is a red comment card now, inside the platform's frame.
+    it('draws a platform remark as a comment card', () => {
+        const at = mail.html.indexOf('Tablet was offline Sunday')
+        const card = mail.html.slice(mail.html.lastIndexOf('<table', at), at)
+        expect(card).toContain('background:#FEF2F2;')
+        expect(card).toContain('border-left:4px solid #DC2626;')
+        expect(card).toMatch(/>Comment<\/div>/)
     })
 })
 
@@ -2506,7 +2516,24 @@ describe('the comment on the costs', () => {
     it('keeps the lines it was typed on', () => {
         const two = reportEmail({ ...base, sections: costs([{ kind: 'comment', note: 'First line\nSecond line', sort_order: 0 }]) })
         expect(two.html).toContain('First line<br />Second line')
-        expect(two.text).toContain('  First line\n  Second line')
+        expect(two.text).toContain('  COMMENT: First line\n  Second line')
+    })
+
+    // Red where it was written, with the word Comment over it (his, 29
+    // November 2026), and no box gathering them at the top.
+    it('is a red card that says Comment', () => {
+        const card = mail.html.slice(mail.html.lastIndexOf('<table', at('chicken')), at('chicken'))
+        expect(card).toContain('background:#FEF2F2;')
+        expect(card).toContain('border-left:4px solid #DC2626;')
+        expect(card).toMatch(/color:#B91C1C;">Comment<\/div>/)
+        expect(mail.html).not.toContain('comments on this report')
+        expect(mail.html).not.toContain('comment on this report')
+    })
+
+    it('starts COMMENT once for each comment in the plain text', () => {
+        const found = mail.text.split('\n').filter(l => l.includes('COMMENT: '))
+        expect(found).toHaveLength(1)
+        expect(found[0]).toBe('  COMMENT: Food is up because of the <b>chicken</b> price & two catering jobs')
     })
 
     // A long link pasted in must never widen the mail past a phone.

@@ -3,7 +3,8 @@ import { accountColour } from '@/lib/reportCharts'
 import RichEditor from '@/components/ui/RichEditor'
 import RichText from '@/components/ui/RichText'
 import { richOf, richPlain } from '@/lib/richText'
-import { denseField } from '@/lib/controlStyles'
+import { denseField, commentCard, commentLabel } from '@/lib/controlStyles'
+import { CommentMark } from '@/components/reports/ReportComments'
 
 // Corporate sales.
 //
@@ -15,7 +16,8 @@ import { denseField } from '@/lib/controlStyles'
 //
 // That note is kept against the platform rather than as a section comment, so
 // it sits on the line it belongs to and follows into the mail beside its own
-// figure.
+// figure. Read, it is a comment card like any other, smaller (his, 29
+// November 2026: it was the quietest thing on the page, grey and small).
 //
 // Each account wears the colour its line has on the Corporate sales chart just
 // above, on its edge, its square and its bar, the way the online platforms
@@ -92,7 +94,13 @@ export default function ReportCorporateSales({ platforms, taken, notes, canEdit,
                                     className={denseField}
                                 />
                             ) : note?.note ? (
-                                <RichText text={note.note} rich={note.meta?.rich} className="text-sm text-muted" />
+                                <div className={`flex items-start gap-2 px-3 py-2 ${commentCard}`}>
+                                    <CommentMark small />
+                                    <div className="flex-1 min-w-0">
+                                        <p className={commentLabel}>Comment</p>
+                                        <RichText text={note.note} rich={note.meta?.rich} className="mt-0.5 text-sm leading-relaxed text-gray-900" />
+                                    </div>
+                                </div>
                             ) : null}
                         </div>
                     )
