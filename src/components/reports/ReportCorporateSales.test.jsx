@@ -64,6 +64,17 @@ describe('ReportCorporateSales', () => {
         expect(toHex(bar.style.background)).toBe(feedr.toUpperCase())
     })
 
+    // It was grey and small, the quietest thing on the page (his, 29 November
+    // 2026). Read, it is a comment card that says Comment.
+    it('shows a comment on an account as a comment card', () => {
+        draw({ notes: new Map([['f', { kind: 'comment', key: 'f', note: 'Two Ancestry jobs' }]]) })
+        const said = screen.getByText('Two Ancestry jobs')
+        const card = said.closest('.bg-red-50')
+        expect(card).not.toBeNull()
+        expect(card.textContent).toContain('Comment')
+        expect(screen.getAllByText('Comment')).toHaveLength(1)
+    })
+
     it('draws empty bars and no share for a week with nothing taken', () => {
         draw({ taken: {} })
         expect(barOf('Feedr').style.width).toBe('0%')
