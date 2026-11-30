@@ -18,7 +18,6 @@ import { acceptPrice, movePreferred, codeRow, ignoreCode, ownedByAnother } from 
 import { readToDecide } from '@/lib/invoiceReview'
 import { linesFor } from '@/lib/productRequests'
 import { sameName } from '@/lib/products'
-import { saveKeptHere } from '@/lib/keptHere'
 import { todayISO } from '@/lib/dates'
 import { versionsWith } from '@/lib/suggestProducts'
 import { costsFromTheList } from '@/lib/brandVersions'
@@ -584,15 +583,15 @@ async function stillWaiting(request) {
 }
 
 // Add it as a new product: on the brand's list, then priced at the
-// restaurant that sent it from its invoice line, kept there anywhere else it
-// was said to be, and recommended when the reviewer ticked it. Its allergens are set next, on the Allergens page.
+// restaurant that sent it from its invoice line, and recommended when the
+// reviewer ticked it. Its allergens are set next, on the Allergens page.
 // Returns { error, productId, answered, said }: `answered` once the request
 // is answered, whatever failed after.
 //
 // Nothing is added for a request somebody already answered, nor under a
 // name the list already has, which is the same product twice on every
 // stock take.
-export async function addFromRequest(request, { name, section, category = 'ingredient', alsoIn = [], unit, unitsPerCase, recommend, userId }) {
+export async function addFromRequest(request, { name, section, category = 'ingredient', unit, unitsPerCase, recommend, userId }) {
     const nothing = error => ({ error, productId: null, answered: false, said: '' })
     const waiting = await stillWaiting(request)
     if (waiting.error) return nothing(waiting.error)
@@ -611,17 +610,6 @@ export async function addFromRequest(request, { name, section, category = 'ingre
         answer: 'new_product', userId, productId: made.id, unitsPerCase,
     })
     if (error) return { error, productId: made.id, answered: false, said }
-
-    // Anywhere else it is kept is that restaurant's own (lib/keptHere), so it
-    // goes on that restaurant's row rather than on the product.
-    if ((alsoIn || []).length) {
-        const { error: e3 } = await saveKeptHere({
-            restaurantId: request.restaurant_id,
-            product: { id: made.id, section, also_in: [] },
-            kept: { section, also_in: alsoIn },
-        })
-        if (e3) return { error: friendlyError(e3), productId: made.id, answered: true, said }
-    }
 
     // The price made its version (price_version). Only that one exists yet.
     // Not for a product that starts with no recommendation, cleaning,

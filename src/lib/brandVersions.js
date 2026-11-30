@@ -1,30 +1,26 @@
-// What the brand's versions say about one product at one restaurant: where it
-// is kept, and whether what the restaurant buys is what the brand recommends.
-// His design of 3 and 4 October 2026.
+// What the brand's versions say about one product at one restaurant: whether
+// what the restaurant buys is what the brand recommends. His design of 3 and
+// 4 October 2026. And the places a stock take lists it under.
 
 export const PLACES = ['Freezer', 'Cold Room', 'Dry', 'Packaging', 'Cleaning']
 
-// Where a product is kept at a restaurant, its main place first.
+// Where a stock take lists a product at a restaurant, its one place first.
 //
 // `kept` is the restaurant's restaurant_kept_in rows: at most one for this
-// product, with where this restaurant mainly keeps it and the other places it
-// is also kept (see lib/keptHere). A restaurant keeping frozen and ambient
-// tortillas keeps the product in both. With no row, the product's own section
-// and its Also in.
+// product, saying where this restaurant keeps it when that is not the
+// product's own section (see lib/keptHere). A product is kept and counted in
+// one place (his, 29 November 2026).
 //
 // `counted` is the places a stock take already has lines for this product
-// in. A place changed while a count is open, or after one closed, would
-// otherwise hide what was counted there, and the shelf would be counted
-// again somewhere else.
+// in. A count from before then can have it in two, and a place changed while
+// a count is open would otherwise hide what was counted there and the shelf
+// would be counted again somewhere else. A line is never hidden while it is
+// in the total.
 export function placesFor(product, kept = [], counted = []) {
     const row = (kept || []).find(k => k.product_id === product?.id)
     const own = row?.section || product?.section || 'Other'
-    const listed = [
-        ...(row ? [own, ...(row.also_in || [])] : [own, ...(product?.also_in || [])]),
-        ...(counted || []),
-    ]
-    const places = [...new Set(listed.filter(Boolean))]
-    // The main place first, the rest in the order the store is walked.
+    const places = [...new Set([own, ...(counted || [])].filter(Boolean))]
+    // The one place first, any others in the order the store is walked.
     return places.sort((a, b) => (a === own ? -1 : b === own ? 1 : rank(a) - rank(b)))
 }
 

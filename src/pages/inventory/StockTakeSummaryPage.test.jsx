@@ -107,6 +107,48 @@ describe('a product counted with no price', () => {
     })
 })
 
+// A product is counted in one place now (his, 29 November 2026), but the counts
+// before then had some in two, the drinks in Dry and in the Cold Room. They
+// show as they were counted (his call, the same day): under both headings, each
+// with only its own lines, and nothing counted twice.
+describe('a count from before one place per product', () => {
+    const COKE = { id: 'p5', name: 'CAN Coca-Cola (330ml)', unit: 'Units', section: 'Dry', is_active: true }
+    const TWO_PLACES = [
+        { id: 'l4', stock_take_id: 'st1', product_id: 'p5', section: 'Dry', quantity_counted: 24, unit_cost: 0.75, line_total: 18, counted_at: '2026-08-31T09:20:00+00:00' },
+        { id: 'l5', stock_take_id: 'st1', product_id: 'p5', section: 'Cold Room', quantity_counted: 10, unit_cost: 0.75, line_total: 7.5, counted_at: '2026-08-31T09:25:00+00:00' },
+    ]
+
+    beforeEach(() => {
+        tables.products = [...PRODUCTS, COKE]
+        tables.stock_take_lines = [...LINES, ...TWO_PLACES]
+        return () => {
+            tables.products = PRODUCTS
+            tables.stock_take_lines = LINES
+        }
+    })
+
+    it('shows it under both places, each with its own lines', async () => {
+        open()
+        await screen.findByText('Cheddar')
+        const dry = screen.getByRole('heading', { name: 'Dry' }).closest('div').parentElement
+        const cold = screen.getByRole('heading', { name: 'Cold Room' }).closest('div').parentElement
+        expect(within(dry).queryByText('Cheddar')).toBeNull()
+        expect(within(dry).getByText('CAN Coca-Cola (330ml)')).toBeInTheDocument()
+        expect(within(dry).getAllByText('€18.00').length).toBeGreaterThan(0)
+        expect(within(dry).queryByText('€7.50')).toBeNull()
+        expect(within(cold).getByText('CAN Coca-Cola (330ml)')).toBeInTheDocument()
+        expect(within(cold).getAllByText('€7.50').length).toBeGreaterThan(0)
+    })
+
+    it('adds every line up once', async () => {
+        open()
+        await screen.findByText('Cheddar')
+        // 12 + 40 + 18 + 7.50, the same lines however they are grouped.
+        expect(screen.getAllByText('€77.50').length).toBeGreaterThan(0)
+        expect(screen.getByText('Counted').nextElementSibling.textContent).toBe('3/3')
+    })
+})
+
 // The page used to show itself as soon as the stock take was read, so a
 // product or line read that failed left Counted 0/0, empty sections and a
 // Download PDF that printed an empty sheet.

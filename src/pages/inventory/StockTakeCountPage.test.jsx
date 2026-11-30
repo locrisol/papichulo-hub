@@ -221,25 +221,25 @@ describe('the products on a count', () => {
 })
 
 // Each restaurant says where it keeps a product (his decision of 18
-// October), so one kept frozen and in the cold room is under both headings.
+// October), and it is counted in that one place (his, 29 November 2026).
 describe('where each product is counted', () => {
-    it('is under every place this restaurant keeps it', async () => {
+    it('is the one place this restaurant keeps it, once', async () => {
         user = { id: 'u2', role: 'employee', full_name: 'Maria' }
-        setUp({
-            prices: [AT_POINT_CAMPUS],
-            kept: [{ restaurant_id: 'r1', product_id: 'p1', section: 'Cold Room', also_in: ['Freezer'] }],
-        })
+        setUp({ prices: [AT_POINT_CAMPUS], kept: [{ restaurant_id: 'r1', product_id: 'p1', section: 'Freezer' }] })
         open()
-        await waitFor(() => expect(screen.getAllByText('Cheddar')).toHaveLength(2))
+        await screen.findByText('Freezer')
+        expect(screen.getAllByText('Cheddar')).toHaveLength(1)
+        expect(screen.queryByText(/^also in/)).toBeNull()
         const asked = db.from.mock.results.find((r, i) => db.from.mock.calls[i][0] === 'restaurant_kept_in').value
         expect(asked.eq).toHaveBeenCalledWith('restaurant_id', 'r1')
+        expect(asked.select).toHaveBeenCalledWith('product_id, section')
     })
 
-    // Moved while the count is open: what was counted where it used to be
-    // stays on the count.
+    // Moved while the count is open, or a count from before the one place:
+    // what was counted where it used to be stays on the count.
     it('keeps a place it was already counted in', async () => {
         user = { id: 'u2', role: 'employee', full_name: 'Maria' }
-        setUp({ prices: [AT_POINT_CAMPUS], kept: [{ restaurant_id: 'r1', product_id: 'p1', section: 'Freezer', also_in: [] }] })
+        setUp({ prices: [AT_POINT_CAMPUS], kept: [{ restaurant_id: 'r1', product_id: 'p1', section: 'Freezer' }] })
         tables.stock_take_lines = [{ id: 'old', stock_take_id: 'st1', product_id: 'p1', section: 'Cold Room', quantity: 2, counted_by: 'u2' }]
         open()
         await waitFor(() => expect(screen.getAllByText('Cheddar')).toHaveLength(2))
