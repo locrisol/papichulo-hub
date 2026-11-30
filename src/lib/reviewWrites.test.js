@@ -189,16 +189,6 @@ describe('adding it as a new product', () => {
         expect(writes).toEqual([])
     })
 
-    // Where else it is kept belongs to the restaurant that sent it.
-    it('keeps it anywhere else it was said to be, at the restaurant that sent it', async () => {
-        await addFromRequest(request(), {
-            name: 'Corn', section: 'Dry', alsoIn: ['Freezer'], unit: 'Units', unitsPerCase: 360, recommend: false, userId: 'u9',
-        })
-        expect(wrote('products', 'insert')[0].payload).not.toHaveProperty('also_in')
-        expect(wrote('restaurant_kept_in', 'upsert')[0].payload)
-            .toEqual({ restaurant_id: 'r2', product_id: 'products-new', section: 'Dry', also_in: ['Freezer'] })
-    })
-
     it('recommends nothing when it was not ticked', async () => {
         await addFromRequest(request(), { name: 'Corn', section: 'Dry', unit: 'Units', unitsPerCase: 360, recommend: false, userId: 'u9' })
         expect(wrote('product_versions', 'update')).toEqual([])

@@ -42,7 +42,7 @@ import ReviewersModal from '@/components/inventory/ReviewersModal'
 import SendForReviewModal from '@/components/inventory/SendForReviewModal'
 import VersionsModal from '@/components/inventory/VersionsModal'
 import { placesFor, recommendationAt } from '@/lib/brandVersions'
-import { ownPlaces, keptAt, saveKeptHere } from '@/lib/keptHere'
+import { saveKeptHere } from '@/lib/keptHere'
 import { productsWithCode } from '@/lib/versionCodes'
 import { readCostPrices, borrowedCost } from '@/lib/costPrices'
 import { startsWithoutRecommendation } from '@/lib/recommended'
@@ -61,27 +61,13 @@ import { emailTheReview } from '@/lib/rosterMail'
 // The widths are there because sorting let the Name column take as much room as
 // it wanted, which squeezed the others until a badge like "Cold Room" broke onto
 // two lines.
-// The other places a product is kept, beside the section it belongs to.
-//
-// Outlined rather than filled, so the section it actually is stays the solid
-// badge and the rest read as "you will also find it here". Two solid blue
-// badges side by side would leave nobody able to say which was which.
-// The section a product belongs to, and the other places it is kept, each in
-// its own colour rather than all of them in one blue. A deactivated product
-// goes grey whatever section it is in, because that is the thing worth reading
-// about it first.
+// Where a product is kept, in its section's own colour rather than all of
+// them in one blue. A deactivated product goes grey whatever section it is in,
+// because that is the thing worth reading about it first.
 function sectionBadge(section, isActive) {
   if (!isActive) return { className: 'bg-gray-100 text-muted border border-gray-200' }
   const colour = sectionColour(section)
   return { className: `${colour.bg} ${colour.text} border ${colour.border}` }
-}
-
-function extraPlaceBadge(section, isActive) {
-  if (!isActive) return { className: 'bg-white text-muted border border-gray-200' }
-  return {
-    className: 'bg-white border',
-    style: { color: sectionColour(section).ink, borderColor: sectionColour(section).ink },
-  }
 }
 
 // What goes into a MIX, held on the form until the product exists to hang it
@@ -308,8 +294,8 @@ export default function ProductsPage() {
   const [showForm, setShowForm] = useState(!!fromLink)
   const [editingProduct, setEditingProduct] = useState(null)
   // Where this restaurant keeps the product in the form, once somebody has
-  // said. Until then null, and the form shows the product's own places, which
-  // follow its section as that is changed.
+  // said. Until then null, and the form shows the product's own section, which
+  // it follows as that is changed.
   const [keptHere, setKeptHere] = useState(null)
   const [showInactive, setShowInactive] = useShowInactive('productsShowInactive')
 
@@ -464,7 +450,7 @@ export default function ProductsPage() {
         .select('id, product_id, supplier_id, supplier_code, name, is_recommended, is_active, fallback_rank')
         .order('id')),
       everyRow(() => supabase.from('restaurant_kept_in')
-        .select('id, product_id, section, also_in')
+        .select('id, product_id, section')
         .eq('restaurant_id', activeRestaurant.id)
         .order('id')),
       readCostPrices(activeRestaurant.id),
@@ -849,7 +835,7 @@ export default function ProductsPage() {
       if (keptHere) {
         const { error: keptErr } = await saveKeptHere({
           restaurantId: activeRestaurant.id,
-          product: { id: editingProduct.id, section: payload.section, also_in: editingProduct.also_in },
+          product: { id: editingProduct.id, section: payload.section },
           kept: keptHere,
         })
         if (keptErr) {
@@ -1148,9 +1134,9 @@ export default function ProductsPage() {
   async function startEdit(product) {
     setFormProblem('')
     // Where this restaurant keeps it, when it has said. Otherwise the form
-    // shows the product's own places.
+    // shows the product's own section.
     const keptRow = kept.find(k => k.product_id === product.id)
-    setKeptHere(keptRow ? keptAt(product, keptRow) : null)
+    setKeptHere(keptRow ? keptRow.section : null)
     setFormData({
       name: product.name,
       section: product.section,
@@ -1314,14 +1300,11 @@ export default function ProductsPage() {
     ))
   }
 
-  // Where it is kept here: each version it buys says where
-  // (lib/brandVersions). The first is the solid badge, the product's own
-  // section when it is one of them, so the badge and the filter agree.
+  // Where it is kept here: this restaurant's own place when it has said one,
+  // otherwise its section (lib/keptHere). The badge and the filter both read
+  // this, so they agree.
   function mainPlace(p) {
     return placesFor(p, kept)[0]
-  }
-  function otherPlaces(p) {
-    return placesFor(p, kept).slice(1)
   }
 
   // Whether what this restaurant costs it from is what the brand recommends,
@@ -1497,15 +1480,10 @@ export default function ProductsPage() {
     // store's can be done on their own and turning this off leaves the rest
     // as they were.
     .filter(p => !onlyThose || noAllergens.has(p.id))
-    // Somewhere it is also kept counts. Picking Freezer is asking what is in
-    // the freezer, and the two boxes of tacos defrosting in the cold room are
-    // still freezer stock as far as anybody walking up to it is concerned.
-    //
     // More than one section is an or rather than an and. Nothing is kept in two
-    // places at once in the sense an and would mean, so picking Freezer and
-    // Cold Room together can only sensibly be asking to see both.
-    .filter(p => activeSections.length === 0
-      || activeSections.some(place => placesFor(p, kept).includes(place)))
+    // places at once, so picking Freezer and Cold Room together can only be
+    // asking to see both.
+    .filter(p => activeSections.length === 0 || activeSections.includes(mainPlace(p)))
     .filter(p => activeKind === 'All'
       || (activeKind === 'Drinks' ? p.category === 'drink' : p.category !== 'drink'))
     .filter(p => matches(p.name, search))
@@ -1615,7 +1593,7 @@ export default function ProductsPage() {
               problem={formProblem}
               formData={formData}
               onChange={handleFieldChange}
-              keptHere={keptHere || ownPlaces({ section: formData.section, also_in: editingProduct?.also_in })}
+              keptHere={keptHere || formData.section}
               onKeptHereChange={setKeptHere}
               restaurantName={activeRestaurant?.name}
               onSubmit={handleSave}
@@ -1754,15 +1732,6 @@ export default function ProductsPage() {
                   <span className={`${badge} ${sectionBadge(mainPlace(p), p.is_active).className}`}>
                     {mainPlace(p)}
                   </span>
-                  {otherPlaces(p).map(place => (
-                    <span
-                      key={place}
-                      className={`${badge} ${extraPlaceBadge(place, p.is_active).className}`}
-                      style={extraPlaceBadge(place, p.is_active).style}
-                    >
-                      {place}
-                    </span>
-                  ))}
                   {heldFor(p) && (
                     <span className={`${badge} bg-white text-gray-600 border border-gray-400`}>
                       {heldFor(p)}
@@ -1933,15 +1902,6 @@ export default function ProductsPage() {
                           <span className={`${badge} ${sectionBadge(mainPlace(p), p.is_active).className}`}>
                             {mainPlace(p)}
                           </span>
-                          {otherPlaces(p).map(place => (
-                            <span
-                              key={place}
-                              className={`${badge} ${extraPlaceBadge(place, p.is_active).className}`}
-                              style={extraPlaceBadge(place, p.is_active).style}
-                            >
-                              {place}
-                            </span>
-                          ))}
                           {/* Not ours. Grey rather than a section colour,
                               because it is not about where it is kept. */}
                           {heldFor(p) && (
@@ -1997,7 +1957,7 @@ export default function ProductsPage() {
               problem={formProblem}
               formData={formData}
               onChange={handleFieldChange}
-              keptHere={keptHere || ownPlaces({ section: formData.section, also_in: editingProduct?.also_in })}
+              keptHere={keptHere || formData.section}
               onKeptHereChange={setKeptHere}
               restaurantName={activeRestaurant?.name}
               onSubmit={handleSave}

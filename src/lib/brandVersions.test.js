@@ -3,34 +3,34 @@ import { placesFor, versionLabel, recommendationAt, costsFromTheList } from './b
 
 // Invented products and codes.
 
-const TORTILLA = { id: 'p1', name: 'Flour Tortilla', section: 'Dry', also_in: [], recommends: 'versions' }
+const TORTILLA = { id: 'p1', name: 'Flour Tortilla', section: 'Dry', recommends: 'versions' }
 
-describe('where a product is kept at a restaurant', () => {
+describe('where a stock take lists a product at a restaurant', () => {
     it('is where the product says when the restaurant has not said otherwise', () => {
-        expect(placesFor({ ...TORTILLA, also_in: ['Freezer'] }, [])).toEqual(['Dry', 'Freezer'])
+        expect(placesFor(TORTILLA, [])).toEqual(['Dry'])
     })
 
-    // Each restaurant's own business (his decision of 18 October): frozen and
-    // ambient tortillas at one restaurant, kept in two places, are listed
-    // under both, its main place first and the rest as the store is walked.
-    it('is where this restaurant keeps it, its main place first', () => {
+    // Each restaurant's own business (his decision of 18 October 2026).
+    it('is where this restaurant keeps it when it has said', () => {
         const kept = [
-            { product_id: 'p1', section: 'Freezer', also_in: ['Dry', 'Cold Room'] },
-            { product_id: 'other', section: 'Cleaning', also_in: [] },
+            { product_id: 'p1', section: 'Freezer' },
+            { product_id: 'other', section: 'Cleaning' },
         ]
-        expect(placesFor(TORTILLA, kept)).toEqual(['Freezer', 'Cold Room', 'Dry'])
+        expect(placesFor(TORTILLA, kept)).toEqual(['Freezer'])
     })
 
-    it('leaves out the Also in of the product once the restaurant has said where', () => {
-        const kept = [{ product_id: 'p1', section: 'Dry', also_in: [] }]
-        expect(placesFor({ ...TORTILLA, also_in: ['Cleaning'] }, kept)).toEqual(['Dry'])
+    // One place (his, 29 November 2026). The drinks were Dry and Cold Room.
+    it('is one place even for a product or row that still says another', () => {
+        expect(placesFor({ ...TORTILLA, also_in: ['Cold Room'] }, [])).toEqual(['Dry'])
+        expect(placesFor(TORTILLA, [{ product_id: 'p1', section: 'Freezer', also_in: ['Dry'] }])).toEqual(['Freezer'])
     })
 
-    // A place changed while a count is open would hide what was counted.
-    it('keeps every place a stock take already counted it in', () => {
-        const kept = [{ product_id: 'p1', section: 'Freezer', also_in: [] }]
+    // A count from before then, or a place changed while a count is open,
+    // would otherwise hide what was counted while it is still in the total.
+    it('keeps every place a stock take already counted it in, its own first', () => {
+        const kept = [{ product_id: 'p1', section: 'Freezer' }]
         expect(placesFor(TORTILLA, kept, ['Dry'])).toEqual(['Freezer', 'Dry'])
-        expect(placesFor(TORTILLA, kept, ['Cleaning'])).toEqual(['Freezer', 'Cleaning'])
+        expect(placesFor(TORTILLA, kept, ['Cleaning', 'Cold Room', 'Freezer'])).toEqual(['Freezer', 'Cold Room', 'Cleaning'])
     })
 
     it('says Other for a product with no section', () => {

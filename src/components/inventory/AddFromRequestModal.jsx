@@ -7,7 +7,7 @@ import { startsWithoutRecommendation } from '@/lib/recommended'
 import SupplierBadge from '@/components/ui/SupplierBadge'
 import {
     modalFooter, secondaryButton, primaryButton, labelClass, fieldClass, hintClass, errorBanner,
-    checkbox, checkRow, chip,
+    checkbox, checkRow,
 } from '@/lib/controlStyles'
 
 const SECTIONS = ['Freezer', 'Cold Room', 'Dry', 'Packaging', 'Cleaning']
@@ -17,14 +17,13 @@ const UNITS = ['KG', 'Units', 'Litre']
 //
 // Only what the brand's list needs, and what the invoice line cannot say:
 // the name, its section, what it is counted in and how many of those are in
-// a case, and anywhere else the restaurant that sent it keeps it. The price comes off the line. Allergens come next, on the
+// a case. The price comes off the line. Allergens come next, on the
 // Allergens page, because a dish with it in says Ask a member of staff
 // until they are set.
 export default function AddFromRequestModal({ request, onClose, onAdd }) {
     const onLine = !!request.supplier_code
     const [name, setName] = useState(request.name || '')
     const [section, setSection] = useState('Dry')
-    const [alsoIn, setAlsoIn] = useState([])
     const [unit, setUnit] = useState('Units')
     const [perPack, setPerPack] = useState(request.units_per_case != null ? String(num(request.units_per_case)) : '')
     const [recommend, setRecommend] = useState(true)
@@ -45,7 +44,7 @@ export default function AddFromRequestModal({ request, onClose, onAdd }) {
         if (onLine && !(units > 0)) { setProblem(`Say how many ${unitWord(unit)} are in a case.`); return }
         setBusy(true)
         const failed = await onAdd({
-            name, section, category, alsoIn: alsoIn.filter(place => place !== section), unit,
+            name, section, category, unit,
             unitsPerCase: onLine ? units : null, recommend: canRecommend && recommend, food,
         })
         setBusy(false)
@@ -99,27 +98,6 @@ export default function AddFromRequestModal({ request, onClose, onAdd }) {
                     <input type="checkbox" checked={drink} onChange={e => setDrink(e.target.checked)} className={checkbox} />
                     <span className="text-sm text-gray-900">This is a drink (counted as normal, never an ingredient in a MIX)</span>
                 </label>
-
-                <div>
-                    <p className={labelClass}>Also kept in</p>
-                    <div className="flex flex-wrap gap-1.5">
-                        {SECTIONS.filter(place => place !== section).map(place => {
-                            const on = alsoIn.includes(place)
-                            return (
-                                <button
-                                    key={place}
-                                    type="button"
-                                    aria-pressed={on}
-                                    onClick={() => setAlsoIn(list => (on ? list.filter(x => x !== place) : [...list, place]))}
-                                    className={chip(on)}
-                                >
-                                    {place}
-                                </button>
-                            )
-                        })}
-                    </div>
-                    <p className={hintClass}>Only at the restaurant that sent it. Each restaurant sets its own.</p>
-                </div>
 
                 {onLine && (
                     <div>

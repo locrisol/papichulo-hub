@@ -11,7 +11,7 @@ import { emptyAllergens } from '@/lib/allergens'
 
 const PEPPERS = {
     id: 'p1', name: 'Green Peppers', unit: 'KG', section: 'Cold Room', category: 'ingredient',
-    is_active: true, is_mix: false, weight_loss_pct: 0, also_in: [],
+    is_active: true, is_mix: false, weight_loss_pct: 0,
 }
 const SUPPLIERS = [{ id: 's1', name: 'Sysco Ireland', is_active: true }]
 const SYSCO = {
@@ -418,7 +418,7 @@ describe('saving a new bought product with no allergens answered', () => {
 describe('products with no allergens set', () => {
     const product = (id, name, extra = {}) => ({
         id, name, unit: 'KG', section: 'Dry', category: 'ingredient',
-        is_active: true, is_mix: false, weight_loss_pct: 0, also_in: [], ...extra,
+        is_active: true, is_mix: false, weight_loss_pct: 0, ...extra,
     })
     const RICE = product('rice', 'Rice')
     const BEANS = product('beans', 'Black Beans')
@@ -1091,12 +1091,13 @@ describe('the brand\'s versions on a row', () => {
         expect(screen.queryAllByText('Not recommended')).toHaveLength(0)
     })
 
-    it('shows every place this restaurant keeps it in', async () => {
-        tables.restaurant_kept_in = [
-            { id: 'k1', restaurant_id: 'r1', product_id: 'p1', section: 'Cold Room', also_in: ['Freezer'] },
-        ]
+    // One place (his, 29 November 2026): where this restaurant keeps it,
+    // never its section beside it as a second badge.
+    it('shows the one place this restaurant keeps it in', async () => {
+        tables.restaurant_kept_in = [{ id: 'k1', restaurant_id: 'r1', product_id: 'p1', section: 'Freezer' }]
         renderWithRouter(<ProductsPage />)
         expect((await screen.findAllByText('Freezer', { selector: 'span' })).length).toBeGreaterThan(0)
+        expect(screen.queryAllByText('Cold Room', { selector: 'span' })).toHaveLength(0)
     })
 })
 
@@ -1153,7 +1154,8 @@ describe('moving a product into Cleaning', () => {
 })
 
 // Where Point Campus keeps it is its own (his decision of 18 October 2026),
-// so the form saves it for Point Campus and leaves the product's Also in.
+// so the form saves it for Point Campus and leaves the product alone. One
+// place (his, 29 November 2026).
 describe('where it is kept here', () => {
     async function editAndSave(clicker, change) {
         renderWithRouter(<ProductsPage />)
@@ -1165,15 +1167,22 @@ describe('where it is kept here', () => {
     }
     const kept = () => written.filter(w => w.table === 'restaurant_kept_in')
 
-    it("saves Point Campus's own places, and not on the product", async () => {
+    it("saves Point Campus's own place, and not on the product", async () => {
         const clicker = userEvent.setup()
-        await editAndSave(clicker, dialog => clicker.click(dialog.getByRole('button', { name: 'Freezer' })))
-        await waitFor(() => expect(kept()).toHaveLength(1))
-        expect(kept()[0]).toEqual({
-            table: 'restaurant_kept_in', how: 'upsert',
-            row: { restaurant_id: 'r1', product_id: 'p1', section: 'Cold Room', also_in: ['Freezer'] },
-        })
-        expect(written.find(w => w.table === 'products').row).not.toHaveProperty('also_in')
+        await editAndSave(clicker, dialog => clicker.selectOptions(dialog.getByLabelText('Kept at Point Campus in'), 'Freezer'))
+        await waitFor(() => expect(kept()).toHaveLength(2))
+        expect(kept()).toEqual([
+            { table: 'restaurant_kept_in', how: 'delete' },
+            { table: 'restaurant_kept_in', how: 'insert', row: { restaurant_id: 'r1', product_id: 'p1', section: 'Freezer' } },
+        ])
+        expect(written.find(w => w.table === 'products').row.section).toBe('Cold Room')
+    })
+
+    it('has nothing to say a second place with', async () => {
+        const clicker = userEvent.setup()
+        renderWithRouter(<ProductsPage />)
+        await clicker.click((await screen.findAllByRole('button', { name: 'Edit' }))[0])
+        expect(within(screen.getByRole('dialog')).queryByText('Also kept in')).toBeNull()
     })
 
     it('says nothing about where it is kept when nobody touched it', async () => {
@@ -1182,7 +1191,7 @@ describe('where it is kept here', () => {
     })
 
     it('shows where Point Campus keeps it when it has said', async () => {
-        tables.restaurant_kept_in = [{ id: 'k1', restaurant_id: 'r1', product_id: 'p1', section: 'Freezer', also_in: [] }]
+        tables.restaurant_kept_in = [{ id: 'k1', restaurant_id: 'r1', product_id: 'p1', section: 'Freezer' }]
         const clicker = userEvent.setup()
         renderWithRouter(<ProductsPage />)
         await clicker.click((await screen.findAllByRole('button', { name: 'Edit' }))[0])

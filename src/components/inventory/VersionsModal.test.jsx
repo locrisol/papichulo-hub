@@ -7,8 +7,7 @@ import { makeQuery } from '@/test/helpers'
 
 // The versions of the flour tortillas, from the design of 4 October. The codes
 // are real, everything else is invented. Since the Recommended list of 19
-// October what the brand recommends is only said here; where a version is
-// kept is still written here, until it moves to each restaurant.
+// October what the brand recommends is only said here.
 
 let written
 let otherCodes
@@ -36,18 +35,18 @@ vi.mock('@/context/confirm', () => ({ useConfirm: () => confirm }))
 
 const { default: VersionsModal } = await import('./VersionsModal')
 
-const TORTILLA = { id: 'p1', name: 'Flour Tortilla (Burritos)', section: 'Dry', also_in: [], recommends: 'versions' }
+const TORTILLA = { id: 'p1', name: 'Flour Tortilla (Burritos)', section: 'Dry', recommends: 'versions' }
 const SANTA = {
     id: 'v1', product_id: 'p1', supplier_id: 's1', supplier_code: '497870', name: 'Santa Maria flour tortilla wrap 12"',
-    is_recommended: true, is_active: true, fallback_rank: null, section: null, also_in: null,
+    is_recommended: true, is_active: true, fallback_rank: null,
 }
 const PLAIN = {
     id: 'v2', product_id: 'p1', supplier_id: 's1', supplier_code: '5013972', name: 'Flour plain wraps 12"',
-    is_recommended: false, is_active: true, fallback_rank: 2, section: null, also_in: null,
+    is_recommended: false, is_active: true, fallback_rank: 2,
 }
 const OLD = {
     id: 'v3', product_id: 'p1', supplier_id: 's2', supplier_code: null, name: 'Tortillas from the shop',
-    is_recommended: false, is_active: false, fallback_rank: null, section: null, also_in: null,
+    is_recommended: false, is_active: false, fallback_rank: null,
 }
 const SUPPLIERS = [
     { id: 's1', name: 'Sysco Ireland', is_active: true },
@@ -124,7 +123,6 @@ describe('the versions of a product', () => {
     it('says nothing about where a version is kept', () => {
         open({ keepsTheList: false })
         expect(screen.queryByLabelText('Kept in')).toBeNull()
-        expect(screen.queryByText('Also kept in')).toBeNull()
         expect(screen.queryByText(/kept in the same place/)).toBeNull()
         expect(written).toEqual([])
     })

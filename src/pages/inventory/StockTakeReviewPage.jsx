@@ -9,9 +9,9 @@ import { friendlyError } from '@/lib/errors'
 import { numberField } from '@/lib/numberInput'
 import { countName } from '@/lib/products'
 import { noPrice } from '@/lib/stockTakeSummary'
-import { sectionRank, sectionColour } from '@/lib/sections'
+import { sectionRank } from '@/lib/sections'
 import {
-  badge, captionClass, card, fieldClass, labelClass, modalFooter, primaryButton, rowButton, secondaryButton,
+  badge, captionClass, card, fieldClass, labelClass, modalFooter, primaryButton, secondaryButton,
 } from '@/lib/controlStyles'
 import BackButton from '@/components/ui/BackButton'
 import Modal from '@/components/ui/Modal'
@@ -67,9 +67,6 @@ export default function StockTakeReviewPage() {
   const [error, setError] = useState('')
 
   const [expandedProductId, setExpandedProductId] = useState(null)
-  // Folded to three, because the block has to be the same height holding
-  // two of these or forty.
-  const [allPlaces, setAllPlaces] = useState(false)
   const [draftQty, setDraftQty] = useState('')
   const [draftLocation, setDraftLocation] = useState('')
   const [savingLine, setSavingLine] = useState(false)
@@ -111,7 +108,7 @@ export default function StockTakeReviewPage() {
 
     // Where each product is kept there, when that restaurant has said.
     const { data: keptData, error: keptErr } = await supabase
-      .from('restaurant_kept_in').select('product_id, section, also_in').eq('restaurant_id', sessionData.restaurant_id)
+      .from('restaurant_kept_in').select('product_id, section').eq('restaurant_id', sessionData.restaurant_id)
 
     const failed = productsErr || linesErr || pricesErr || recipesErr || keptErr
     if (failed) {
@@ -140,10 +137,9 @@ export default function StockTakeReviewPage() {
 
   const countedProductIds = useMemo(() => new Set(lines.map(l => l.product_id)), [lines])
 
-  // Where this restaurant mainly keeps a product, which is where a line added
-  // here goes and what the list below is sorted and labelled by. Not the
-  // product's section: a product kept in the Freezer here was added to Dry,
-  // and then flagged as counted in one place only.
+  // Where this restaurant keeps a product, which is where a line added here
+  // goes and what the list below is sorted and labelled by. Not simply the
+  // product's section: a product kept in the Freezer here was added to Dry.
   const mainPlace = useCallback(product => placesFor(product, kept)[0], [kept])
 
   const uncountedProducts = useMemo(() => {
@@ -155,28 +151,6 @@ export default function StockTakeReviewPage() {
       })
   }, [products, countedProductIds, mainPlace])
 
-  // Kept in more than one place, counted in some of them.
-  //
-  // A second place is a might be there, so it does not hold the count up and it
-  // is not treated as missing. It is worth one look before closing though, in
-  // case the other shelf was not empty after all, which is why it says which
-  // place was counted and which was not rather than only that something is odd.
-  const partlyCounted = useMemo(() => {
-    return products
-      .map(product => {
-        const places = placesFor(product, kept,
-          lines.filter(l => l.product_id === product.id).map(l => l.section || 'Other'))
-        if (places.length < 2) return null
-
-        const counted = places.filter(place =>
-          lines.some(l => l.product_id === product.id && (l.section || 'Other') === place))
-        if (counted.length === 0 || counted.length === places.length) return null
-
-        return { product, counted, missing: places.filter(place => !counted.includes(place)) }
-      })
-      .filter(Boolean)
-      .sort((a, b) => a.product.name.localeCompare(b.product.name))
-  }, [products, lines, kept])
 
   // Counted while they had no price, so they add nothing to the total about
   // to be saved. Nothing on this page said so, and the total read as the
@@ -237,7 +211,7 @@ export default function StockTakeReviewPage() {
       .insert({
         stock_take_id: id,
         product_id: product.id,
-        section: product.section ? mainPlace(product) : null,
+        section: mainPlace(product),
         quantity_counted: qty,
         unit_cost: unitCost,
         line_total: lineTotal,
@@ -377,64 +351,6 @@ export default function StockTakeReviewPage() {
                 <p key={product.id} className="text-sm font-medium text-gray-900">{countName(product)}</p>
               ))}
             </div>
-          </div>
-        </section>
-      )}
-
-      {/* Counted in one place only.
-          Above the uncounted list because it is the shorter and stranger of the
-          two, and it never blocks closing. */}
-      {partlyCounted.length > 0 && (
-        <section className="mb-6">
-          <ListHeading count={partlyCounted.length}>Counted in one place only</ListHeading>
-
-          <div className={`${card} p-4`}>
-            <p className="text-xs text-muted mb-3">
-              These are kept in more than one place but were not counted in all of them. Check the
-              other places are empty before closing. You can still close the stock take.
-            </p>
-
-            <div className="space-y-2">
-              {(allPlaces ? partlyCounted : partlyCounted.slice(0, 3)).map(({ product, counted, missing }) => (
-                <div key={product.id} className="flex flex-wrap items-center gap-2 text-sm">
-                  <span className="font-medium text-gray-900 flex-1 min-w-0">{countName(product)}</span>
-                  {/* Filled where it was counted, outlined where it was not,
-                      each in that section's own colour, so the pair reads
-                      without being read. */}
-                  {counted.map(place => (
-                    <span
-                      key={place}
-                      className={badge}
-                      style={{
-                        color: sectionColour(place).ink,
-                        backgroundColor: `${sectionColour(place).ink}1a`,
-                      }}
-                    >
-                      {place}
-                    </span>
-                  ))}
-                  {missing.map(place => (
-                    <span
-                      key={place}
-                      className={`${badge} border bg-white`}
-                      style={{ color: sectionColour(place).ink, borderColor: sectionColour(place).ink }}
-                    >
-                      not {place}
-                    </span>
-                  ))}
-                </div>
-              ))}
-            </div>
-
-            {partlyCounted.length > 3 && (
-              <button
-                type="button"
-                onClick={() => setAllPlaces(!allPlaces)}
-                className={`${rowButton('plain')} mt-3`}
-              >
-                {allPlaces ? 'Show fewer' : `Show the other ${partlyCounted.length - 3}`}
-              </button>
-            )}
           </div>
         </section>
       )}

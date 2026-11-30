@@ -25,10 +25,10 @@ import { can, MANAGERS } from '@/lib/access'
 import ErrorBanner from '@/components/ui/ErrorBanner'
 import { placesFor } from '@/lib/brandVersions'
 
-// One row is one product in one place, and a product can be kept in more than
-// one. Tacos live in the freezer and there are two boxes in the cold room
-// defrosting, so they appear under both headings and are counted separately
-// under each. Nearly everything appears once.
+// One row is one product in one place. A product is kept and counted in one
+// place (his, 29 November 2026), but a count from before then, or one open
+// while a place was changed, can have it under two headings, each with its own
+// lines.
 const placeKey = (productId, section) => `${productId}|${section}`
 
 // How often an open count reads everybody's lines again, on top of whenever the
@@ -41,18 +41,17 @@ const REFRESH_EVERY = 60 * 1000
 // in it, so adding it again counted it twice.
 const withLine = line => prev => (prev.some(l => l.id === line.id) ? prev : [...prev, line])
 
-// Every place a product is kept at this restaurant: where the restaurant
-// said, or the product's own section and Also in when it has not
-// (lib/brandVersions, lib/keptHere). Tortillas kept frozen and ambient are
-// counted under both. And every place this count already has a line for it
-// in, so a place changed during the count never hides what was counted.
+// The place a product is kept at this restaurant: where the restaurant said,
+// or the product's own section when it has not (lib/brandVersions,
+// lib/keptHere). And every place this count already has a line for it in, so
+// nothing counted is ever hidden while it is in the total.
 function placesOf(product, kept, lines) {
     const counted = (lines || []).filter(l => l.product_id === product.id).map(l => l.section || 'Other')
     return placesFor(product, kept, counted)
 }
 
-// Products filed under every heading they belong to, in the order the store is
-// walked. A heading with nothing under it is dropped rather than left as an
+// Products filed under their heading, and any other heading this count
+// already has lines for them under, in the order the store is walked. A heading with nothing under it is dropped rather than left as an
 // empty bar, which matters once the list can be searched.
 function group(list, kept, lines) {
     const grouped = {}
@@ -83,13 +82,13 @@ export default function StockTakeCountPage() {
     // what the count is valued at. The preferred price rows are only read for
     // the packs a product is counted in.
     const [costPrices, setCostPrices] = useState([])
-    // Where each product is kept at this restaurant, version by version.
+    // Where this restaurant keeps a product, when that is not its section.
     const [kept, setKept] = useState([])
     const [recipeLines, setRecipeLines] = useState([])
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState('')
-    // Which row is open, and a row is a product in a place rather than a
-    // product, so opening the freezer one does not open the cold room one.
+    // Which row is open. A row is a product in a place rather than a
+    // product, for a count that has one under two headings.
     const [expandedKey, setExpandedKey] = useState(null)
     // draftCounts: { [formatId or 'loose']: stringValue }
     const [draftCounts, setDraftCounts] = useState({})
@@ -181,7 +180,7 @@ export default function StockTakeCountPage() {
         // It carries nothing about suppliers or prices, so staff read it.
         const { data: keptData, error: keptErr } = await supabase
             .from('restaurant_kept_in')
-            .select('product_id, section, also_in')
+            .select('product_id, section')
             .eq('restaurant_id', sessionData.restaurant_id)
         if (keptErr) { setError(friendlyError(keptErr)); setLoading(false); return }
         setKept(keptData || [])
@@ -334,7 +333,8 @@ export default function StockTakeCountPage() {
     }, [lines, counters])
 
     // Every line carries the place it was counted in, so asking by place never
-    // counts the same box twice however many headings a product appears under.
+    // counts the same box twice on a count that has a product under two
+    // headings.
     function linesIn(productId, section) {
         return lines.filter(l => l.product_id === productId && (l.section || 'Other') === section)
     }
@@ -419,10 +419,8 @@ export default function StockTakeCountPage() {
             .insert({
                 stock_take_id: id,
                 product_id: product.id,
-                // The heading it was counted under. For nearly everything
-                // that is the product's own section; for one kept in two
-                // places it is the one the counter was standing in front of,
-                // which is the whole point of the extra places.
+                // The heading it was counted under: where this restaurant
+                // keeps it, or a place this count already had it in.
                 section: section || product.section || null,
                 quantity_counted: total,
                 unit_cost: unitCost,
@@ -620,18 +618,9 @@ export default function StockTakeCountPage() {
 
     const allPlaces = products.flatMap(p => placesOf(p, kept, lines).map(section => placeKey(p.id, section)))
 
-    // Products, not places.
-    //
-    // A second place is a might be there rather than an always is, so counting
-    // the product once finishes it and the bar can reach the end. Counting
-    // places meant a count could never be finished without walking to a shelf
-    // that may well be empty, which is the opposite of what the second place is
-    // for.
-    //
-    // The section headings still count their own shelf, because 3 of 12 in the
-    // freezer is the useful number while you are standing in the freezer, and a
-    // product waiting there is a prompt rather than an obligation. What was
-    // counted in one place and not the other is said on the review.
+    // Products, not places, so a product counted under any heading is done.
+    // The section headings count their own shelf, because 3 of 12 in the
+    // freezer is the useful number while you are standing in the freezer.
     const countedProducts = useMemo(() => new Set(lines.map(l => l.product_id)), [lines])
 
     const progress = {
@@ -807,10 +796,6 @@ export default function StockTakeCountPage() {
                                     const lineCount = productLines.length
                                     const isCounted = lineCount > 0
                                     const isExpanded = expandedKey === key
-                                    // The other places this one turns up, said
-                                    // on the row so nobody counts the freezer
-                                    // boxes twice thinking they were missed.
-                                    const elsewhere = placesOf(product, kept, lines).filter(place => place !== section)
 
                                     // Nothing counted here and nothing typed, so the
                                     // whole of this row is the offer to say there is
@@ -842,11 +827,6 @@ export default function StockTakeCountPage() {
                                                             {countName(product)}
                                                             <span className="text-xs text-muted ml-2">{product.unit}</span>
                                                         </p>
-                                                        {elsewhere.length > 0 && (
-                                                            <p className="text-xs text-muted mt-0.5">
-                                                                also in {elsewhere.join(', ')}
-                                                            </p>
-                                                        )}
                                                     </div>
                                                     <div className="text-right flex-shrink-0 flex items-center gap-2">
                                                         <div>

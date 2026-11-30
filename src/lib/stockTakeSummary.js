@@ -1,22 +1,17 @@
 // What a stock take came to, worked out once.
 //
 // The screen and the PDF both used to do this for themselves and they did it
-// differently. When a product became able to be kept in more than one place the
-// screen was changed to count each line against the place it was written down
-// in; the report was never changed and went on putting a product's whole count
-// against its own section. The grand total agreed, because it is the same lines
-// either way, but the five section figures could drift apart, and the more
-// products marked as also kept somewhere else the further they drifted.
-//
-// So it is in here now, with tests on it, and both of them read from this. They
-// cannot disagree again.
+// differently: the screen counted each line against the place it was written
+// down in, the report put a product's whole count against its own section,
+// and the five section figures drifted apart. So it is in here now, with tests
+// on it, and both of them read from this. They cannot disagree again.
 //
 // Grouped by where each line was written down, not by the product's own
-// section. Count six in the cold room and four in dry and reading ten against
-// dry would be a number that matches nothing anybody saw on a shelf. A product
-// kept in two places therefore appears under both headings with only that
-// place's lines behind each, and nothing is counted twice, because a line
-// belongs to one place and no more.
+// section. A product is counted in one place now (his, 29 November 2026), but
+// the counts before then had some of them in two, the drinks in Dry and in the
+// Cold Room, and they show as they were counted (his call, the same day): under
+// both headings, with only that place's lines behind each. Nothing is counted
+// twice, because a line belongs to one place and no more.
 
 import { sectionRank, sectionColour } from '@/lib/sections'
 import { heldFor, compareForCount } from '@/lib/products'
