@@ -90,7 +90,6 @@ async function keptRefusal(client, restaurantId) {
         restaurant_id: restaurantId,
         product_id: NOBODY,
         section: 'Dry',
-        also_in: [],
     })
     return error?.code ?? null
 }
@@ -272,7 +271,7 @@ maybe('what each role can see and do', () => {
             expect(error?.message || '', 'staff_products is missing on this database').toBe('')
             expect(data.length).toBeGreaterThan(0)
             expect(Object.keys(data[0]).sort()).toEqual([
-                'also_in', 'batch_yield', 'category', 'held_for', 'id', 'is_active', 'is_mix', 'name', 'section', 'unit',
+                'batch_yield', 'category', 'held_for', 'id', 'is_active', 'is_mix', 'name', 'section', 'unit',
             ])
             const { count: all } = await manager.from('products').select('id', { count: 'exact', head: true })
             expect(data.length).toBe(all)
@@ -640,7 +639,7 @@ maybe('what each role can see and do', () => {
         })
 
         it('reads where things are kept at their own restaurant only, and changes none of it', async () => {
-            const { data, error } = await employee.from('restaurant_kept_in').select('restaurant_id, product_id, section, also_in')
+            const { data, error } = await employee.from('restaurant_kept_in').select('restaurant_id, product_id, section')
             expect(error).toBeNull()
             expect((data || []).filter(k => k.restaurant_id !== ownRestaurantId)).toEqual([])
             expect(await keptRefusal(employee, ownRestaurantId)).toBe(REFUSED_BY_THE_RULES)

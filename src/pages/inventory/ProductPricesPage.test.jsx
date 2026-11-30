@@ -355,11 +355,12 @@ describe('where it is kept here', () => {
         const clicker = userEvent.setup()
         open()
         await clicker.selectOptions(await keptBox(), 'Freezer')
-        await waitFor(() => expect(written.filter(w => w.table === 'restaurant_kept_in' && w.how === 'insert')).toHaveLength(1))
-        expect(written.filter(w => w.table === 'restaurant_kept_in')).toEqual([
-            { table: 'restaurant_kept_in', how: 'delete' },
-            { table: 'restaurant_kept_in', how: 'insert', row: { restaurant_id: 'r1', product_id: 'p1', section: 'Freezer' } },
-        ])
+        await waitFor(() => expect(written.filter(w => w.how === 'upsert')).toHaveLength(1))
+        expect(written.filter(w => w.table === 'restaurant_kept_in')).toEqual([{
+            table: 'restaurant_kept_in', how: 'upsert',
+            row: { restaurant_id: 'r1', product_id: 'p1', section: 'Freezer' },
+            options: { onConflict: 'restaurant_id,product_id' },
+        }])
         expect(await screen.findByText(/Saved at/)).toBeInTheDocument()
         expect(screen.queryByText('Also kept in')).toBeNull()
     })

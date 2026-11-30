@@ -19,12 +19,6 @@ describe('where a stock take lists a product at a restaurant', () => {
         expect(placesFor(TORTILLA, kept)).toEqual(['Freezer'])
     })
 
-    // One place (his, 29 November 2026). The drinks were Dry and Cold Room.
-    it('is one place even for a product or row that still says another', () => {
-        expect(placesFor({ ...TORTILLA, also_in: ['Cold Room'] }, [])).toEqual(['Dry'])
-        expect(placesFor(TORTILLA, [{ product_id: 'p1', section: 'Freezer', also_in: ['Dry'] }])).toEqual(['Freezer'])
-    })
-
     // A count from before then, or a place changed while a count is open,
     // would otherwise hide what was counted while it is still in the total.
     it('keeps every place a stock take already counted it in, its own first', () => {
