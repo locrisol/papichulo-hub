@@ -265,11 +265,9 @@ CREATE TABLE IF NOT EXISTS "public"."products" (
     "created_at" timestamp with time zone DEFAULT "now"(),
     "batch_yield" numeric(10,4),
     "count_frequency" "text",
-    "also_in" "text"[] DEFAULT '{}'::"text"[] NOT NULL,
     "category" "text" DEFAULT 'ingredient'::"text" NOT NULL,
     "held_for" "text",
     "piece_weight" numeric(10,3),
-    CONSTRAINT "products_also_in_known" CHECK (("also_in" <@ ARRAY['Freezer'::"text", 'Cold Room'::"text", 'Dry'::"text", 'Packaging'::"text", 'Cleaning'::"text"])),
     "recommends" "text" DEFAULT 'versions'::"text" NOT NULL,
     CONSTRAINT "products_category_known" CHECK (("category" = ANY (ARRAY['ingredient'::"text", 'drink'::"text"]))),
     CONSTRAINT "products_count_frequency_check" CHECK ((("count_frequency" IS NULL) OR ("count_frequency" = ANY (ARRAY['daily'::"text", 'weekly'::"text", 'monthly'::"text"])))),
@@ -281,7 +279,6 @@ CREATE TABLE IF NOT EXISTS "public"."products" (
 
 comment on column public.products.recommends is 'versions: the brand recommends the versions marked recommended, and buying any other is named on the weekly report. any: nothing in particular, any version is fine and the report never mentions it. Cleaning, packaging and drinks start as any (products_default_recommends). Owners and the super admin set it.';
 
-COMMENT ON COLUMN "public"."products"."also_in" IS 'The other places this product turns up, on top of its own section. It only affects where it appears on a stock take: the section is still what the product is, and the costing and the reports read that and never this. Empty for nearly everything.';
 COMMENT ON COLUMN "public"."products"."category" IS 'What kind of thing this is, as opposed to where it is kept, which is the section. ingredient is anything that can go into a recipe and is the default. drink is counted on a stock take like everything else but is never offered as an ingredient in a MIX. Menu items are not filtered by this: a can of Coke is a real line on a menu.';
 COMMENT ON COLUMN "public"."products"."piece_weight" IS 'Roughly what one piece weighs, for something sold by the piece and counted by weight, or the other way round: a cabbage, a lime, an avocado. In the product''s own unit, kilos or litres; in kilos for something counted in units. Only an estimate, used to turn a case of ten into kilos and back. Empty means nobody has said.';
 COMMENT ON COLUMN "public"."products"."held_for" IS 'Who this stock belongs to, when it is not ours. Empty for almost everything. Set it and the product is still counted on a stock take exactly as it always was, and the report splits its section into theirs, ours and the two together. It is deliberately not a section: where a thing is kept and whose it is are different questions, and merging them would make a combined total impossible.';
@@ -515,27 +512,23 @@ create index if not exists idx_version_codes_version on public.version_codes (ve
 
 -- Where a restaurant keeps a product (his decision of 18 October 2026, built
 -- 19 October): each restaurant's own business, so Point Campus moving the
--- tortillas to the freezer does not move them at Dun Laoghaire. One row only
--- where the places are not the product's own section and Also in; with no
--- row the product's own, and it goes on following its section. The section
--- itself stays what the product is, read by the costing and the reports.
+-- tortillas to the freezer does not move them at Dun Laoghaire. One place, the
+-- one its stock take lists it and counts it in (his, 29 November 2026). One
+-- row only where that is not the product's own section; with no row the
+-- product's own, and it goes on following its section. The section itself
+-- stays what the product is, read by the costing and the reports.
 create table if not exists public.restaurant_kept_in (
     id uuid default gen_random_uuid() not null primary key,
     restaurant_id uuid not null references public.restaurants(id) on delete cascade,
     product_id uuid not null references public.products(id) on delete cascade,
     section text not null,
-    also_in text[] default '{}' not null,
     constraint restaurant_kept_in_one_per_product unique (restaurant_id, product_id),
     constraint restaurant_kept_in_section_known
-        check (section in ('Freezer', 'Cold Room', 'Dry', 'Packaging', 'Cleaning')),
-    constraint restaurant_kept_in_also_in_known
-        check (also_in <@ array['Freezer', 'Cold Room', 'Dry', 'Packaging', 'Cleaning']),
-    constraint restaurant_kept_in_also_in_not_section check (not (section = any (also_in)))
+        check (section in ('Freezer', 'Cold Room', 'Dry', 'Packaging', 'Cleaning'))
 );
 
-comment on table public.restaurant_kept_in is 'Where a restaurant keeps a product, when that is not simply the product''s own section and Also in: the main place first on the stock take, and the other places it is also counted in. One row per restaurant and product, changed only by that restaurant''s managers. No row means the product''s own. It carries no supplier, code or price, because staff read it to count.';
-comment on column public.restaurant_kept_in.section is 'Where this restaurant mainly keeps it, which is where the stock take lists it first.';
-comment on column public.restaurant_kept_in.also_in is 'The other places this restaurant keeps it in, each counted on the stock take as well.';
+comment on table public.restaurant_kept_in is 'Where a restaurant keeps a product, when that is not the product''s own section: the one place its stock take lists it and counts it. One row per restaurant and product, changed only by that restaurant''s managers. No row means the product''s own section. It carries no supplier, code or price, because staff read it to count.';
+comment on column public.restaurant_kept_in.section is 'Where this restaurant keeps it, the one place its stock take lists it and counts it.';
 
 create index if not exists idx_restaurant_kept_in_product on public.restaurant_kept_in (product_id);
 
@@ -5751,7 +5744,6 @@ CREATE OR REPLACE VIEW "public"."staff_products" AS
  SELECT "p"."id",
     "p"."name",
     "p"."section",
-    "p"."also_in",
     "p"."unit",
     "p"."category",
     "p"."is_mix",

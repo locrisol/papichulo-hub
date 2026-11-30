@@ -1170,11 +1170,11 @@ describe('where it is kept here', () => {
     it("saves Point Campus's own place, and not on the product", async () => {
         const clicker = userEvent.setup()
         await editAndSave(clicker, dialog => clicker.selectOptions(dialog.getByLabelText('Kept at Point Campus in'), 'Freezer'))
-        await waitFor(() => expect(kept()).toHaveLength(2))
-        expect(kept()).toEqual([
-            { table: 'restaurant_kept_in', how: 'delete' },
-            { table: 'restaurant_kept_in', how: 'insert', row: { restaurant_id: 'r1', product_id: 'p1', section: 'Freezer' } },
-        ])
+        await waitFor(() => expect(kept()).toHaveLength(1))
+        expect(kept()[0]).toEqual({
+            table: 'restaurant_kept_in', how: 'upsert',
+            row: { restaurant_id: 'r1', product_id: 'p1', section: 'Freezer' },
+        })
         expect(written.find(w => w.table === 'products').row.section).toBe('Cold Room')
     })
 
