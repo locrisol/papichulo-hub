@@ -99,12 +99,18 @@ const BOX_LABELS = [
 ]
 
 // How far from a label something can be and still be on its line of the box.
-// The labels are bold and sit three quarters of a point below the figures
-// beside them. The lines of the table sit on a six point grid that never comes
-// nearer than a point and a half to a label, so one point takes the whole box
-// and nothing else. If a line ever did land on one, its figures would go with
-// the box, the values would stop adding up and the import would refuse, which
-// is the safe way round.
+// On the first real invoices the labels sat three quarters of a point below
+// the figures beside them.
+//
+// **A line of the table can sit on exactly the same baseline as a row of the
+// box.** The first invoices never did, and it was thought they never would. Two
+// of 24 and 25 November did: a line whose name wraps is printed lower than the
+// others, and the frozen tortillas and the McCain chips landed on the Return
+// Deposits row. Lifting everything on that row took their figures with it, the
+// values stopped adding up and the import refused. So the box is told apart by
+// where its lettering starts as well. Every label and figure in it starts at
+// the left edge of one of its own four columns, and nothing of a line does: the
+// nearest, the pack size, starts more than two points away.
 const SAME_LINE = 1
 
 // Where the line table stops. Everything below one of these is totals and small
@@ -514,11 +520,13 @@ export function depositBox(items) {
 
     const page = labels[labels.length - 1].page
     const own = labels.filter(l => l.page === page)
+    const columns = [...new Set(own.map(l => l.x))]
     const beside = pattern => {
         const label = own.find(l => pattern.test(shout(l.str)))
         if (!label) return null
         const next = items
-            .filter(i => i.page === page && Math.abs(i.y - label.y) <= SAME_LINE && i.x >= label.x + label.width)
+            .filter(i => i.page === page && Math.abs(i.y - label.y) <= SAME_LINE
+                && i.x >= label.x + label.width && inBoxColumn(i, columns))
             .sort((a, b) => a.x - b.x)[0]
         return next ? money(next.str) : null
     }
@@ -527,18 +535,26 @@ export function depositBox(items) {
         page,
         left: Math.min(...own.map(l => l.x)),
         lines: [...new Set(own.map(l => l.y))],
+        columns,
         deposits: beside(/^TOTAL RETURN DEPOSITS$/),
     }
 }
 
-// The page with the box taken off it. Anything left of the box stays, which is
-// the band names and the start of every description.
+// Does this start where one of the box's columns does?
+function inBoxColumn(item, columns) {
+    return columns.some(x => Math.abs(item.x - x) <= SAME_LINE)
+}
+
+// The page with the box taken off it: what is on one of its rows and starts at
+// one of its columns. Anything left of the box stays, which is the band names
+// and the start of every description, and so does a line of the table that
+// shares a row with it.
 export function withoutBox(items, box) {
     if (!box) return items || []
     return (items || []).filter(i => !(
         i.page === box.page
-        && i.x >= box.left - SAME_LINE
         && box.lines.some(y => Math.abs(i.y - y) <= SAME_LINE)
+        && inBoxColumn(i, box.columns)
     ))
 }
 
