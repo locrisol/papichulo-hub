@@ -1,11 +1,11 @@
-import { Link } from 'react-router-dom'
 import { fmtMoney } from '@/lib/format'
-import { weekNumber, weekRange, shortDate, stampDay } from '@/lib/dates'
+import { weekNumber, shortDate, monthName } from '@/lib/dates'
 import { bankHolidaysBetween, BANK_HOLIDAY_INK } from '@/lib/bankHolidays'
 import { mailMissing, isOwnSection } from '@/lib/weeklyReport'
-import { fourWeeksOf, monthlyWeeks, monthlyDates, sentAgain, fourWeekOnlineItems } from '@/lib/fourWeekReport'
-import { card, cardHeader, badge, pageTitle, pageSubtitle } from '@/lib/controlStyles'
+import { monthOf, monthWords, sentAgain, monthOnlineItems } from '@/lib/monthReport'
+import { card, badge, pageTitle, pageSubtitle } from '@/lib/controlStyles'
 import BackButton from '@/components/ui/BackButton'
+import Notice from '@/components/ui/Notice'
 import ErrorBanner from '@/components/ui/ErrorBanner'
 import SaveState from '@/components/ui/SaveState'
 import PublishBar from '@/components/reports/PublishBar'
@@ -20,30 +20,29 @@ import ReportOnlineSales from '@/components/reports/ReportOnlineSales'
 import WeekChart from '@/components/reports/WeekChart'
 import PageChart from '@/components/reports/PageChart'
 
-// The monthly report: four weekly reports, as they were sent, added up (his,
-// 13 November 2026). The Hub makes it as a draft once the fourth week of the
-// block is sent, and it goes out only when a manager sends it, with comments
-// of its own.
+// The monthly report: a calendar month, the 1st to its last day (his, 1
+// December 2026), read from the month's own days. See monthReport.js for the
+// rules: what a split week gives the month, why each delivery platform is one
+// figure typed for the month, and why the overheads are typed once a month.
+//
+// No list of the weeks it touches (his, 5 December 2026). Only a week sent
+// again after the month went out is said, since that is the one thing about
+// the weeks that asks for something to be done.
 //
 // The same report page drives it, so the comments, sections, publish bar, who
-// gets it and the send are a weekly report's own. Only what it shows is here:
-// money, his pick, because the prices, checklists, paperwork and actions are
-// about one week or one day and do not add up.
-//
-// Drawn with a weekly report's own parts (his, 16 November 2026): the same
-// cards, profit and loss, platform blocks and charts, the charts drawn on the
-// page week by week up to the last of the four weeks. Read only apart from the
-// comments. The figures come from the four weeks; to change one, its week is
-// reopened and sent again, and this report says so.
+// gets it and the send are a weekly report's own, and it is drawn with a
+// weekly report's own parts (his, 16 November 2026). Only what it shows is
+// here: money, his pick, because the prices, checklists, paperwork and actions
+// are about one week or one day and do not add up.
 export default function MonthlyReport({
-    report, restaurantName, sections, figures, weeks = [], history = [], specs = {}, delivery = [], taken = {},
+    report, restaurantName, sections, figures, weeks = [], history = [], specs = {}, taken = {}, delivery = [],
     blockers, warnings, canEdit, canWrite, saving, savedAt, writeFailed, mailed, error,
     owners, extras, extrasEditable, commentsOf, on,
 }) {
-    const start = report.week_start
-    const block = fourWeeksOf(start)
+    const month = monthOf(report.week_start)
+    const name = monthName(month.start)
     const sent = report.status === 'published'
-    const again = sent && figures.fourWeeks ? sentAgain(figures.fourWeeks.weeks, weeks) : []
+    const again = sent && figures.month?.weeks ? sentAgain(figures.month.weeks, weeks) : []
     const platforms = figures.platforms || []
     const online = platforms.filter(p => p.bucket === 'online_platform')
     const corporate = platforms.filter(p => p.bucket === 'catering')
@@ -75,9 +74,9 @@ export default function MonthlyReport({
                     <BackButton to="/reports" className="mb-2">All reports</BackButton>
                     <h2 className={pageTitle}>Monthly report</h2>
                     <p className={pageSubtitle}>
-                        {monthlyWeeks(start)} &middot; {monthlyDates(start)} &middot; {restaurantName}
+                        {month.label} &middot; {monthWords(month.start)} &middot; {restaurantName}
                     </p>
-                    {bankHolidaysBetween(start, block.end).map(holiday => (
+                    {bankHolidaysBetween(month.start, month.end).map(holiday => (
                         <p key={holiday.date} className="text-xs font-bold mt-1" style={{ color: BANK_HOLIDAY_INK }}>
                             {holiday.name}, {shortDate(holiday.date)}
                         </p>
@@ -119,54 +118,18 @@ export default function MonthlyReport({
                 onChange={on.changeRecipients}
             />
 
-            {/* MADE FROM: the four weeks, each a click away. */}
-            <div className={card}>
-                <div className={`${cardHeader} rounded-t-xl`}>Made from</div>
-                <div className="p-4 sm:p-5">
-                    <p className="text-xs text-muted mb-3">
-                        The four weekly reports as they were sent, added up, so this agrees with the mails already
-                        sent. Each percentage is worked out from the totals, never as an average of the weeks.
-                    </p>
-                    {again.length > 0 && (
-                        <p className="text-sm text-amber-700 mb-3">
-                            {again.length === 1 ? `Week ${weekNumber(again[0])} was` : `Weeks ${again.map(weekNumber).join(' and ')} were`}{' '}
-                            sent again after this report went out. Reopen this report and send it again to bring it up to date.
-                        </p>
-                    )}
-                    <ul className="rounded-lg border border-border divide-y divide-border bg-white">
-                        {block.weeks.map(w => {
-                            const row = weeks.find(r => r.week_start === w)
-                            const state = !row ? 'No report sent yet'
-                                : row.status !== 'published' ? 'Reopened'
-                                    : `Sent ${shortDate(stampDay(row.published_at))}`
-                            return (
-                                <li key={w} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-3 py-2.5">
-                                    <span className="min-w-0">
-                                        {row ? (
-                                            <Link to={`/reports/${row.id}`} className="font-semibold text-gray-900 underline decoration-border underline-offset-2 hover:decoration-accent">
-                                                Week {weekNumber(w)}
-                                            </Link>
-                                        ) : (
-                                            <span className="font-semibold text-gray-900">Week {weekNumber(w)}</span>
-                                        )}
-                                        <span className="text-sm text-muted"> &middot; {weekRange(w)}</span>
-                                    </span>
-                                    <span className={`text-sm tabular-nums ${!row || row.status !== 'published' || again.includes(w)
-                                        ? 'text-accent-ink' : 'text-muted'}`}>
-                                        {again.includes(w) ? `${state}, sent again since` : state}
-                                    </span>
-                                </li>
-                            )
-                        })}
-                    </ul>
-                </div>
-            </div>
+            {again.length > 0 && (
+                <Notice tone="warn">
+                    {again.length === 1 ? `Week ${weekNumber(again[0])} was` : `Weeks ${again.map(weekNumber).join(' and ')} were`}{' '}
+                    sent again after this report went out. Reopen this report and send it again to bring it up to date.
+                </Notice>
+            )}
 
             {sections.map(section => {
                 if (section.key === 'sales_costs') {
                     return (
                         <div key={section.id} className={card}>
-                            {head(section, 'Four weeks added up')}
+                            {head(section, monthWords(month.start))}
                             <div className="p-4 sm:p-5">
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
                                     <div className="rounded-lg border border-border bg-app-bg p-4">
@@ -182,7 +145,7 @@ export default function MonthlyReport({
                                             {figures.tradingDays}
                                         </p>
                                         <p className="text-sm text-muted mt-2">
-                                            {figures.tradingDays === 28 ? 'Open every day' : 'of the 28 days'}
+                                            {figures.tradingDays === month.days ? 'Open every day' : `of the ${month.days} days`}
                                         </p>
                                     </div>
                                 </div>
@@ -197,9 +160,8 @@ export default function MonthlyReport({
                                 </div>
 
                                 <p className="text-xs text-muted mt-4">
-                                    The four weeks as they were sent. The Cost dashboard reads the invoices as they stand
-                                    today, so it can differ when one was entered after its week went out.
-                                    {figures.fourWeeks?.targetsChanged && ' The targets changed during these four weeks; these are the last week\'s.'}
+                                    The till, the invoices dated in {name} and the hours worked in it, read
+                                    {sent ? ' when this report was sent.' : ' as they stand today, and frozen when it is sent.'}
                                 </p>
 
                                 {/* The comments on the costs, under them (his,
@@ -218,23 +180,22 @@ export default function MonthlyReport({
                 }
 
                 if (section.key === 'profit_loss') {
-                    // Each overhead line over the four weeks, carried from
-                    // itself so none reads as changed or new.
-                    const lines = (figures.fourWeeks?.overheads || []).map(o => ({
-                        id: o.key, kind: 'overhead', label: o.label, amount: o.amount, carried_from: o.amount,
-                    }))
                     return (
                         <div key={section.id} className={card}>
-                            {head(section, 'Four weeks added up')}
+                            {head(section, name)}
                             <div className="p-4 sm:p-5">
                                 <ReportProfitLoss
-                                    section={{ ...section, items: lines }}
+                                    section={section}
                                     figures={figures}
                                     rows={delivery}
-                                    canEdit={false}
-                                    fourWeeks
+                                    canEdit={canEdit}
+                                    month={name}
+                                    onSaveDelivery={on.saveDelivery}
+                                    onSaveOverhead={on.saveOverhead}
+                                    onAddOverhead={on.addOverhead}
+                                    onRenameOverhead={on.renameOverhead}
+                                    onRemoveOverhead={on.removeItem}
                                 />
-                                <PageChart spec={specs.delivery} rows={history} />
                                 <PageChart spec={specs.earnings} rows={history} />
                                 {comments(section)}
                             </div>
@@ -245,17 +206,17 @@ export default function MonthlyReport({
                 if (section.key === 'online_sales') {
                     return (
                         <div key={section.id} className={card}>
-                            {head(section, 'Four weeks added up')}
+                            {head(section, name)}
                             <div className="p-4 sm:p-5">
                                 <PageChart spec={specs.online} rows={history} />
                                 <ReportOnlineSales
-                                    section={{ ...section, items: fourWeekOnlineItems(figures.fourWeeks?.online) }}
+                                    section={{ ...section, items: monthOnlineItems(figures.month?.online) }}
                                     platforms={online}
                                     taken={taken}
                                     net={figures.net}
-                                    weekStart={start}
+                                    weekStart={month.start}
                                     canEdit={false}
-                                    fourWeeks
+                                    month={name}
                                 />
                                 {comments(section)}
                             </div>
@@ -267,7 +228,7 @@ export default function MonthlyReport({
                     const notes = new Map(section.items.filter(i => i.kind === 'comment' && i.key).map(i => [i.key, i]))
                     return (
                         <div key={section.id} className={card}>
-                            {head(section, 'Four weeks added up')}
+                            {head(section, name)}
                             <div className="p-4 sm:p-5">
                                 <PageChart spec={specs.corporate} rows={history} />
                                 <ReportCorporateSales
@@ -290,7 +251,7 @@ export default function MonthlyReport({
                         <div className="p-4 sm:p-5">
                             {comments(section)}
                             {!canEdit && commentsOf(section).length === 0 && (
-                                <p className="text-sm text-muted">Nothing written for these four weeks.</p>
+                                <p className="text-sm text-muted">Nothing written for {name}.</p>
                             )}
                         </div>
                     </div>

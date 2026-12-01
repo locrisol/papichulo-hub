@@ -461,54 +461,121 @@ describe('the comment on the costs', () => {
 // The monthly report (his, 13 November 2026): the four weekly reports of
 // October, as they were sent, added up. Read from them, never from the till.
 describe('a monthly report', () => {
-    const money = net => ({
-        version: 6, net, gross: net * 1.1, food: net * 0.3, packaging: 100, labour: net * 0.3, deliveryTotal: 50,
-        standing: 200, overhead: 250, costOfSales: net * 0.6 + 100, grossMargin: net * 0.7 - 100,
-        grossProfit: net * 0.4 - 100, earnings: net * 0.4 - 350, tradingDays: 7, labourDays: 7,
-        foodEntries: 5, packagingEntries: 5, targets: { food: 30, labour: 30, packaging: 2.5 }, platforms: [],
-    })
-    const STARTS = ['2026-10-04', '2026-10-11', '2026-10-18', '2026-10-25']
+    // November 2026 is a calendar month (his, 1 December 2026): 1 to 30
+    // November, the week of 29 November touching it for two days.
+    const STARTS = ['2026-11-01', '2026-11-08', '2026-11-15', '2026-11-22']
     const weeks = (over = {}) => STARTS.map((w, i) => ({
         id: `w${i}`, week_start: w, status: 'published', send_count: 1, published_at: `${w}T09:00:00Z`,
-        figures: money(1000 * (i + 1)), charts: { sales: `https://x.test/${w}-sales.png` }, report_sections: [],
+        figures: { version: 6, net: 7000, food: 2100, packaging: 100, labour: 2100 }, report_sections: [],
         ...(over[i] || {}),
     }))
+    const overhead = (id, label, amount) => ({ id, kind: 'overhead', key: label, label, amount, carried_from: null, sort_order: 0 })
     const MONTH = {
-        id: 'rep1', restaurant_id: 'r1', week_start: '2026-10-04', weeks: 4, status: 'draft', send_count: 0, figures: null,
-        report_sections: [{ id: 's0', key: 'sales_costs', title: 'Sales and costs', sort_order: 0, report_items: [] }],
+        id: 'rep1', restaurant_id: 'r1', week_start: '2026-11-01', weeks: 4, status: 'draft', send_count: 0, figures: null,
+        report_sections: [
+            { id: 's0', key: 'sales_costs', title: 'Sales and costs', sort_order: 0, report_items: [] },
+            { id: 's1', key: 'profit_loss', title: 'Profit and loss', sort_order: 1, report_items: [overhead('o1', 'Rent', 3750)] },
+        ],
+    }
+    // Every day of November at €1,000, and a day either side that is not its.
+    const days = [
+        { sale_date: '2026-10-31', net_sales: 999, gross_sales: 999, is_closed: false },
+        ...Array.from({ length: 30 }, (_, i) => ({
+            sale_date: `2026-11-${String(i + 1).padStart(2, '0')}`, net_sales: 1000, gross_sales: 1200, is_closed: false,
+        })),
+        { sale_date: '2026-12-01', net_sales: 999, gross_sales: 999, is_closed: false },
+    ]
+    function answerMonth({ head = MONTH, reports = weeks(), platforms = [] } = {}) {
+        answer({ head, reports })
+        const base = db.from.getMockImplementation()
+        db.from.mockImplementation(table => (table === 'sales_records'
+            ? makeQuery({ data: days, error: null })
+            : table === 'sales_platforms'
+                ? makeQuery({ data: platforms, error: null })
+                : base(table)))
     }
     const asked = () => db.from.mock.calls.map(c => c[0])
 
-    // Its charts are a week's, so it reads the platforms and a year of days
-    // for them, and nothing else a week reads.
-    it('adds up its four weeks and reads nothing a week reads but the charts', async () => {
-        answer({ head: MONTH, reports: weeks() })
+    it('reads the month\'s own days, the 1st to the last, and nothing a week reads about people', async () => {
+        answerMonth()
         db.from.mockClear()
         renderReport()
         expect(await screen.findByText('Monthly report')).toBeInTheDocument()
-        expect(screen.getByText(/Weeks 40 to 43/)).toBeInTheDocument()
-        expect(screen.getByText('€10,000.00')).toBeInTheDocument()
-        expect(screen.getByText('Made from')).toBeInTheDocument()
+        expect(screen.getByText(/November 2026 · 1 Nov to 30 Nov 2026/)).toBeInTheDocument()
+        expect(screen.getAllByText('€30,000.00').length).toBeGreaterThan(0)
+        // No list of the weeks (his, 5 December 2026).
+        expect(screen.queryByText('The weeks')).toBeNull()
+        expect(screen.queryByText(/of its days in November/)).toBeNull()
         expect(asked()).toContain('sales_platforms')
-        for (const table of ['invoice_lines', 'employees', 'cost_target_overrides', 'allergen_sheet_prints']) {
-            expect(asked()).not.toContain(table)
-        }
+        for (const table of ['employees', 'allergen_sheet_prints']) expect(asked()).not.toContain(table)
     })
 
-    it('holds Publish while one of its weeks is reopened', async () => {
-        answer({ head: MONTH, reports: weeks({ 1: { status: 'draft' } }) })
+    // A draft drew no platforms: what each took never reached its figures.
+    it('gives each online platform what it took on the days of the month', async () => {
+        const each = days.map(d => ({ ...d, platform_sales: { deliveroo: 100 } }))
+        const head = { ...MONTH, report_sections: [...MONTH.report_sections,
+            { id: 's2', key: 'online_sales', title: 'Online sales', sort_order: 2, report_items: [] }] }
+        answerMonth({ head, platforms: [{ id: 'p1', key: 'deliveroo', name: 'Deliveroo', bucket: 'online_platform', is_active: true, sort_order: 0 }] })
+        const base = db.from.getMockImplementation()
+        db.from.mockImplementation(table => (table === 'sales_records' ? makeQuery({ data: each, error: null }) : base(table)))
         renderReport()
-        expect(await screen.findByText('Week 41 is reopened. Send it again before this report can go out.')).toBeInTheDocument()
+        expect(await screen.findByText('Monthly report')).toBeInTheDocument()
+        expect(await screen.findByText('Online revenue')).toBeInTheDocument()
+        expect(screen.getAllByText('€3,000.00').length).toBeGreaterThan(0)
+        expect(screen.queryByText('No online platforms are set up for this restaurant yet.')).toBeNull()
+    })
+
+    // His, 5 December 2026: each platform one figure typed for the month.
+    describe('its delivery platforms', () => {
+        const deliveroo = { id: 'p1', key: 'deliveroo', name: 'Deliveroo', bucket: 'online_platform', is_active: true, sort_order: 0 }
+        const withPlatform = items => {
+            const head = { ...MONTH, report_sections: [MONTH.report_sections[0], { ...MONTH.report_sections[1],
+                report_items: [overhead('o1', 'Rent', 3750), ...items] }] }
+            answerMonth({ head, platforms: [deliveroo] })
+            const base = db.from.getMockImplementation()
+            db.from.mockImplementation(table => (table === 'sales_records'
+                ? makeQuery({ data: days.map(d => ({ ...d, platform_sales: { deliveroo: 100 } })), error: null })
+                : base(table)))
+        }
+
+        it('holds Publish until what each charged for the month is typed', async () => {
+            withPlatform([])
+            renderReport()
+            expect(await screen.findByText('Type what Deliveroo charged for November. Type 0 for one that charged nothing.')).toBeInTheDocument()
+            expect(screen.getByRole('textbox', { name: 'What Deliveroo charged for November' })).toHaveValue('')
+            expect(screen.getByRole('button', { name: 'Publish and send' })).toBeDisabled()
+        })
+
+        it('takes what was typed off net earnings, with the share of what it took', async () => {
+            withPlatform([{ id: 'd1', kind: 'delivery', key: 'p1', label: 'Deliveroo', amount: 900, sort_order: 0 }])
+            renderReport()
+            expect(await screen.findByRole('textbox', { name: 'What Deliveroo charged for November' })).toHaveValue('900')
+            // 900 of the 3,000 it took in November.
+            expect(screen.getByText('30.00%')).toBeInTheDocument()
+            expect(screen.getByText('Less third party delivery').closest('[class*="border-b"]')).toHaveTextContent('€900.00')
+            expect(screen.queryByText(/before delivery platform costs/)).toBeNull()
+            expect(screen.queryByText(/charged for November\. Type 0/)).toBeNull()
+        })
+    })
+
+    it('holds Publish while a week it owns is not sent, or an overhead was never typed', async () => {
+        const head = {
+            ...MONTH,
+            report_sections: [MONTH.report_sections[0], { ...MONTH.report_sections[1],
+                report_items: [overhead('o1', 'Rent', 3750), overhead('o2', 'Kiosk cost', null)] }],
+        }
+        answerMonth({ head, reports: weeks({ 1: { status: 'draft', send_count: 1 } }) })
+        renderReport()
+        expect(await screen.findByText('Week 45 is reopened. Its reviews and refunds belong to this month.')).toBeInTheDocument()
+        expect(screen.getByText('Type the overhead for November: Kiosk cost. Type 0 for any there was none of.')).toBeInTheDocument()
         expect(screen.getByRole('button', { name: 'Publish and send' })).toBeDisabled()
     })
 
-    // His of 16 November 2026: drawn the way a week is, charts included.
-    it("freezes the four weeks added up, and draws its own charts rather than reusing week 4's", async () => {
-        answer({ head: MONTH, reports: weeks() })
+    it('freezes the month, with the weeks it was sent beside', async () => {
+        answerMonth()
         confirmed.mockClear()
         db.functions.invoke.mockClear()
         db.functions.invoke.mockResolvedValue({ data: { sent: 2 }, error: null })
-        db.storage.from.mockClear()
         renderReport()
         fireEvent.click(await screen.findByRole('button', { name: 'Publish and send' }))
         await waitFor(() => expect(db.functions.invoke).toHaveBeenCalled())
@@ -518,8 +585,11 @@ describe('a monthly report', () => {
         expect(writes).toHaveLength(1)
         const [patch] = writes[0]
         expect(patch.status).toBe('published')
-        expect(patch.figures.net).toBe(10000)
-        expect(patch.figures.fourWeeks.weeks.map(w => w.week_start)).toEqual(STARTS)
-        expect(patch.charts?.sales).not.toBe('https://x.test/2026-10-25-sales.png')
+        expect(patch.figures.net).toBe(30000)
+        expect(patch.figures.standing).toBe(3750)
+        expect(patch.figures.deliveryTotal).toBe(0)
+        expect(patch.figures.month).toMatchObject({ start: '2026-11-01', end: '2026-11-30', days: 30, delivery: true })
+        expect(patch.figures.month.weeks.map(w => w.week_start)).toEqual(STARTS)
+        expect(patch.figures.fourWeeks).toBeUndefined()
     })
 })

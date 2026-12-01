@@ -3,7 +3,8 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { screen, within, fireEvent } from '@testing-library/react'
 import { mockSupabase, makeQuery, renderWithRouter } from '@/test/helpers'
 import { todayISO, weekStartOf, addDays, weekDates, weekRange } from '@/lib/dates'
-import { fourWeeksOf, monthlyDates } from '@/lib/fourWeekReport'
+import { monthOf, monthWords, monthsListed, ownerMonth } from '@/lib/monthReport'
+import { reportableWeeks } from '@/lib/weeklyReport'
 
 // What a week that cannot be started says about itself.
 //
@@ -163,31 +164,78 @@ describe('a week with no sales at all', () => {
     })
 })
 
-// The monthly report (his, 13 November 2026): a row a block of four weeks,
-// above the newest of its weeks on the list.
+// The monthly report: a calendar month (his, 1 December 2026), a row above the
+// newest of the weeks it owns, from the 1st after it. Worked out from today,
+// so it holds whichever month that is.
 describe('the monthly report on the list', () => {
-    const block = fourWeeksOf(LAST_WEEK)
+    const month = monthOf(monthsListed(reportableWeeks(10))[0])
+    const newestOwned = reportableWeeks(10).find(w => ownerMonth(w) === month.start)
     const weekly = tables.weekly_reports.data
-    afterEach(() => { tables.weekly_reports.data = weekly })
-    const firstRow = async () => {
+    const usual = db.from.getMockImplementation()
+    afterEach(() => {
+        tables.weekly_reports.data = weekly
+        db.from.mockImplementation(usual)
+    })
+    const monthRow = async () => {
         renderWithRouter(<ReportsListPage />)
         const table = (await screen.findAllByRole('table'))[0]
-        return within(table).getAllByRole('row')[1]
+        return within(table).getByText(monthWords(month.start)).closest('tr')
     }
 
-    it('puts a monthly report above the newest of its weeks, with its weeks and dates', async () => {
-        tables.weekly_reports.data = [...weekly, { id: 'm1', week_start: block.start, weeks: 4, status: 'draft', send_count: 0, sent_to: null }]
-        const row = await firstRow()
+    it('puts a monthly report above the newest of its weeks, with its month and dates', async () => {
+        tables.weekly_reports.data = [...weekly, { id: 'm1', week_start: month.start, weeks: 4, status: 'draft', send_count: 0, sent_to: null }]
+        const row = await monthRow()
         expect(within(row).getByText('Monthly')).toBeInTheDocument()
-        expect(within(row).getByText(monthlyDates(block.start))).toBeInTheDocument()
+        expect(within(row).getByText(month.label)).toBeInTheDocument()
         expect(within(row).getByText('Draft')).toBeInTheDocument()
         expect(within(row).getByRole('button', { name: 'Open' })).toBeInTheDocument()
+        expect(row.nextElementSibling).toHaveTextContent(weekRange(newestOwned))
     })
 
-    it('says how far a block has got before its monthly report is made', async () => {
-        const row = await firstRow()
-        expect(within(row).getByText('Monthly')).toBeInTheDocument()
-        expect(within(row).getByText(/of 4 sent/)).toBeInTheDocument()
-        expect(within(row).queryByRole('button')).toBeNull()
+    // His "asking to fill data of the days that are missing".
+    it('names what is missing from its days before it can be started, and sends you there', async () => {
+        const row = await monthRow()
+        expect(within(row).getByText('Sales not finished')).toBeInTheDocument()
+        expect(within(row).getByRole('button', { name: 'Open Weekly sales' })).toBeInTheDocument()
+        expect(row.nextElementSibling).toHaveTextContent(/have no figures yet/)
+    })
+
+    it('starts it with its four sections and the office\'s overhead lines, empty, once every day is in', async () => {
+        const inserted = {}
+        const every = []
+        for (let d = addDays(month.from, -80); d <= addDays(todayISO(), 7); d = addDays(d, 1)) {
+            every.push({ sale_date: d, gross_sales: 100, net_sales: 90, tender_sales: { cash: 100 }, is_closed: false })
+        }
+        db.from.mockImplementation(table => {
+            if (table === 'roster_shifts' || table === 'timesheet_entries') return makeQuery({ data: [], error: null })
+            if (table === 'sales_records') return makeQuery({ data: every, error: null })
+            if (table === 'weekly_reports') {
+                const chain = makeQuery({ data: weekly, error: null })
+                chain.maybeSingle = vi.fn(() => Promise.resolve({ data: null, error: null }))
+                chain.single = vi.fn(() => Promise.resolve({ data: { id: 'm-new', week_start: month.start }, error: null }))
+                chain.insert = vi.fn(row => { inserted.report = row; return chain })
+                return chain
+            }
+            if (table === 'report_sections') {
+                const chain = makeQuery({ data: ['sales_costs', 'profit_loss', 'online_sales', 'corporate_sales'].map(key => ({ id: `sec-${key}`, key })), error: null })
+                chain.insert = vi.fn(rows => { inserted.sections = rows; return chain })
+                return chain
+            }
+            if (table === 'report_items') {
+                const chain = makeQuery({ data: null, error: null })
+                chain.insert = vi.fn(rows => { inserted.items = rows; return chain })
+                return chain
+            }
+            return usual(table)
+        })
+
+        const row = await monthRow()
+        fireEvent.click(within(row).getByRole('button', { name: 'Start' }))
+        await vi.waitFor(() => expect(inserted.items).toBeDefined())
+        expect(inserted.report).toMatchObject({ restaurant_id: 'r1', week_start: month.start, weeks: 4, created_by: 'u1' })
+        expect(inserted.sections.map(sec => sec.key)).toEqual(['sales_costs', 'profit_loss', 'online_sales', 'corporate_sales'])
+        expect(inserted.items).toHaveLength(16)
+        expect(inserted.items.every(i => i.section_id === 'sec-profit_loss' && i.amount === null)).toBe(true)
+        expect(inserted.items[2].label).toBe('Kiosk cost')
     })
 })

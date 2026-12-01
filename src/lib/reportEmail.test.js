@@ -5,9 +5,10 @@ import {
     renewalWords, escapeLines, page, headline, overheadsToShow, backByReason,
     deliverable, isJustTheGoodbye, replyToFor, switchedOff, whatToSend, correctionSend,
     paidWords, againstWords, figureGaps as mailGaps, openActions, doneActions, platformsIn, richHtml, richWords, saidRefunds,
-    recipeOffWords, whatWasOn, showsWords, fourWeekOnlineItems as mailOnlineItems,
+    recipeOffWords, whatWasOn, showsWords, monthOnlineItems as mailOnlineItems, monthWords as mailMonthWords,
 } from '../../supabase/functions/weekly-report-email/email'
-import { fourWeekOnlineItems } from '@/lib/fourWeekReport'
+import { monthOnlineItems } from '@/lib/monthReport'
+import { monthLabel } from '@/lib/dates'
 import { readFileSync } from 'node:fs'
 import { MAIL_WIDTH } from '@/lib/reportChartImage'
 import { changesSince } from '../../supabase/functions/weekly-report-email/changes'
@@ -2624,48 +2625,47 @@ describe('our usual shop in the mail', () => {
     })
 })
 
-// The monthly report (his, 13 November 2026): four weekly reports as they were
-// sent, added up by the app and frozen with a fourWeeks part. The mail tells
-// it from a week by that part alone.
+// The monthly report: a calendar month (his, 1 December 2026), worked out by
+// the app from the month's own days and frozen with a month part. The mail
+// tells it from a week by that part alone. Each delivery platform typed once
+// for the month and the overheads typed once a month (his, 5 December 2026).
 describe('the monthly report', () => {
-    const fourWeeks = {
-        shape: 1, start: '2026-11-01', targetsChanged: false,
-        weeks: [{ week_start: '2026-11-01', send_count: 1, published_at: '2026-11-10T09:00:00Z', version: 6 }],
-        overheads: [
-            { key: 'rent', label: 'Rent', amount: 6000 },
-            { key: 'gas', label: 'Gas and electric', amount: 1408 },
-            { key: 'old', label: 'Old lease', amount: 0 },
-        ],
-        online: [
-            {
-                id: 'p1', rating: { from: 4.4, to: 4.7 },
-                reviews: {
-                    count: 4, stars: { 5: 3, 2: 1 },
-                    lines: [{ stars: 5, count: 3, note: '' }, { stars: 2, count: 1, note: 'Cold chips' }],
-                },
-                refunds: {
-                    count: 2, money: 19.75,
-                    lines: [{ amount: 12.5, note: 'Missing drink', claim: 'back' }, { amount: 7.25, note: 'Late', claim: 'none' }],
-                },
+    const online = [
+        {
+            id: 'p1', rating: { from: 4.4, to: 4.7 },
+            reviews: {
+                count: 4, stars: { 5: 3, 2: 1 },
+                lines: [{ stars: 5, count: 3, note: '' }, { stars: 2, count: 1, note: 'Cold chips' }],
             },
-            { id: 'p2', rating: { from: 4.8, to: 4.8 }, reviews: { count: 0, stars: {} }, refunds: { count: 0, money: 0 } },
-        ],
-    }
+            refunds: {
+                count: 2, money: 19.75,
+                lines: [{ amount: 12.5, note: 'Missing drink', claim: 'back' }, { amount: 7.25, note: 'Late', claim: 'none' }],
+            },
+        },
+        { id: 'p2', rating: { from: 4.8, to: 4.8 }, reviews: { count: 0, stars: {}, lines: [] }, refunds: { count: 0, money: 0, lines: [] } },
+    ]
     const monthFigures = {
         ...figures,
-        net: 56667.05, gross: 61930.98, earnings: 6274.35, earningsPct: 11.07, standing: 7408, deliveryTotal: 3477.11,
-        statement: { from: '2026-11-02', to: '2026-11-29', words: 'Monday 2 November to Sunday 29 November' },
+        net: 61689.82, gross: 75878.48, earnings: 6274.35, earningsPct: 10.17, standing: 12661.69, deliveryTotal: 2345.02,
+        statement: undefined,
         platforms: [
-            { id: 'p1', name: 'Deliveroo', bucket: 'online_platform', taken: 4800.12, cost: 1807.95, rate: 37.66, colour: '#145C86', mark: '#1A6E9E' },
-            { id: 'p2', name: 'Uber Eats', bucket: 'online_platform', taken: 3035, cost: 1013.47, rate: 33.39, colour: '#1B6B43', mark: '#248C58' },
+            { id: 'p1', name: 'Deliveroo', bucket: 'online_platform', taken: 4800.12, colour: '#145C86', mark: '#1A6E9E' },
+            { id: 'p2', name: 'Uber Eats', bucket: 'online_platform', taken: 3035, colour: '#1B6B43', mark: '#248C58' },
             { id: 'p3', name: 'Feedr', bucket: 'catering', taken: 4618.11 },
         ],
         whatWasOn: undefined, prices: undefined, cleaning: undefined, paperwork: undefined,
-        fourWeeks,
+        month: {
+            shape: 1, start: '2026-11-01', end: '2026-11-30', days: 30, delivery: true,
+            weeks: [{ week_start: '2026-11-01', send_count: 1, published_at: '2026-11-10T09:00:00Z', status: 'published' }],
+            online,
+        },
     }
+    const overhead = (label, amount, carried_from = null) => ({ kind: 'overhead', key: label, label, amount, carried_from })
     const monthSections = [
         { key: 'sales_costs', title: 'Sales and costs', sort_order: 0, items: [{ kind: 'comment', note: 'Food up on chicken', sort_order: 0 }] },
-        { key: 'profit_loss', title: 'Profit and loss', sort_order: 1, items: [] },
+        { key: 'profit_loss', title: 'Profit and loss', sort_order: 1, items: [
+            overhead('Rent', 3750, 3750), overhead('Kiosk cost', 2221.31, 1752.92), overhead('Royalty', 0, 0),
+        ] },
         { key: 'online_sales', title: 'Online sales', sort_order: 2, items: [] },
         { key: 'corporate_sales', title: 'Corporate sales', sort_order: 3, items: [{ kind: 'comment', key: 'p3', note: 'Ancestry every Tuesday', sort_order: 0 }] },
         { key: 'own_one', title: 'Things to look at', sort_order: 4, items: [] },
@@ -2675,28 +2675,67 @@ describe('the monthly report', () => {
     })
     const mail = month()
 
-    it('says Monthly with its weeks and dates, in the subject and the header', () => {
-        expect(mail.subject).toBe('Monthly Summary Report Weeks 44 to 47 (01/11/2026 to 28/11/2026)')
+    // No dates in the subject: the month says them (his, 5 December 2026).
+    it('says Monthly with its month in the subject, and its dates in the header', () => {
+        expect(mail.subject).toBe('Monthly Summary Report November 2026')
         expect(mail.html).toContain('Monthly summary report')
-        expect(mail.html).toContain('Weeks 44 to 47&nbsp;&middot;&nbsp;1 Nov 2026 to 28 Nov 2026')
-        expect(month({ isTest: true }).subject).toBe('[Test] Monthly Summary Report Weeks 44 to 47 (01/11/2026 to 28/11/2026)')
-        expect(mail.text.split('\n').slice(0, 2)).toEqual(['Point Campus monthly summary report', 'Weeks 44 to 47 (01/11/2026 to 28/11/2026)'])
+        expect(mail.html).toContain('November 2026&nbsp;&middot;&nbsp;1 Nov 2026 to 30 Nov 2026')
+        expect(month({ isTest: true }).subject).toBe('[Test] Monthly Summary Report November 2026')
+        expect(mail.text.split('\n').slice(0, 2)).toEqual(['Point Campus monthly summary report', 'November 2026 (01/11/2026 to 30/11/2026)'])
     })
 
-    // weekNumber starts again each January.
-    it('names a block across the year end by its dates', () => {
-        const turn = month({ report: { week_start: '2026-12-27', send_count: 0 } })
-        expect(turn.subject).toBe('Monthly Summary Report Weeks 52 to 3 (27/12/2026 to 23/01/2027)')
+    it('ends on the month\'s last day, December on the 31st', () => {
+        const dec = month({
+            report: { week_start: '2026-12-01', send_count: 0 },
+            figures: { ...monthFigures, month: { ...monthFigures.month, start: '2026-12-01', end: undefined } },
+        })
+        expect(dec.subject).toBe('Monthly Summary Report December 2026')
+        expect(dec.html).toContain('1 Dec 2026 to 31 Dec 2026')
     })
 
-    it('lists every fixed overhead over the four weeks, and leaves out a line at nought', () => {
-        expect(mail.html).toContain('Rent')
-        expect(mail.html).toContain('€6,000.00')
-        expect(mail.html).toContain('Gas and electric')
-        expect(mail.html).not.toContain('Old lease')
-        expect(mail.html).toContain('€7,408.00')
-        expect(mail.text).toContain('  Rent: €6,000.00')
-        expect(mail.text).toContain('  Net earnings: 11.07% (€6,274.35)')
+    // A copy of the app's monthLabel, which this function cannot import.
+    it('names every month the way the app does', () => {
+        for (let m = 1; m <= 12; m++) {
+            const start = `2026-${String(m).padStart(2, '0')}-01`
+            expect(mailMonthWords(start)).toBe(monthLabel(start))
+        }
+    })
+
+    // Folded the way a week's are (his, 5 December 2026).
+    it('lists only the overheads that changed, with what each was, and the total', () => {
+        expect(mail.html).toContain('Kiosk cost')
+        expect(mail.html).toContain('was €1,752.92')
+        expect(mail.html).not.toContain('Rent')
+        expect(mail.html).not.toContain('Royalty')
+        expect(mail.html).toContain('€12,661.69')
+        expect(mail.text).not.toContain('  Rent:')
+        expect(mail.text).toContain('  Kiosk cost: €2,221.31, was €1,752.92')
+        expect(mail.text).toContain('  Fixed overheads: €12,661.69')
+    })
+
+    it('says no change from last month when no line moved', () => {
+        const still = month({ sections: monthSections.map(s => (s.key === 'profit_loss'
+            ? { ...s, items: [overhead('Rent', 3750, 3750)] } : s)) })
+        expect(still.html).toContain('No change from last month')
+    })
+
+    it('lists every line on a restaurant\'s first monthly report', () => {
+        const first = month({ sections: monthSections.map(s => (s.key === 'profit_loss'
+            ? { ...s, items: [overhead('Rent', 3750), overhead('Royalty', 0)] } : s)) })
+        expect(first.html).toContain('Rent')
+        expect(first.html).toContain('Royalty')
+    })
+
+    // His, 5 December 2026: back in, one figure typed a platform for the month.
+    it('takes the delivery platforms off, as one line against what they took', () => {
+        // 2,345.02 of the 7,835.12 Deliveroo and Uber Eats took is 29.93%.
+        expect(mail.html).toContain('Third party delivery costs')
+        expect(mail.html).toContain('of €7,835.12 online sales')
+        expect(mail.text).toContain('  Third party delivery costs: 29.93% (€2,345.02) of €7,835.12 online sales')
+        expect(mail.text).toContain('  Net earnings: 10.17% (€6,274.35)')
+        expect(mail.text).not.toContain('before delivery platform costs')
+        expect(mail.html).toContain('fixed overheads and third party delivery costs, over the month.')
+        expect(mail.html).not.toMatch(/statement/i)
     })
 
     // His of 16 November 2026: drawn the way a week is, each review and
@@ -2709,7 +2748,6 @@ describe('the monthly report', () => {
         expect(mail.html).toContain('Missing drink')
         expect(mail.html).toContain('Paid back')
         expect(mail.html).toContain('New reviews: none')
-        expect(mail.html).not.toContain('Reviews: 4')
         expect(mail.text).toContain('    Overall rating: 4.7 out of 5 (up from 4.4)')
         expect(mail.text).toContain('      5 star x 3')
         expect(mail.text).toContain('      2 star x 1: Cold chips')
@@ -2717,15 +2755,8 @@ describe('the monthly report', () => {
     })
 
     // A copy of the app's, which this function cannot import.
-    it('turns the four weeks into the same items the app does', () => {
-        expect(mailOnlineItems(fourWeeks.online)).toEqual(fourWeekOnlineItems(fourWeeks.online))
-    })
-
-    it('still draws a monthly report frozen before the lines were kept, by stars', () => {
-        const old = { ...fourWeeks, online: [{ id: 'p1', rating: null, reviews: { count: 4, stars: { 5: 3, 2: 1 } }, refunds: { count: 0, money: 0 } }] }
-        const html = month({ figures: { ...monthFigures, fourWeeks: old } }).html
-        expect(html).toContain(`${stars(5)}</span>&nbsp;&times;&nbsp;3`)
-        expect(html).toContain(`${stars(2)}</span>&nbsp;&times;&nbsp;1`)
+    it('turns the month into the same items the app does', () => {
+        expect(mailOnlineItems(online)).toEqual(monthOnlineItems(online))
     })
 
     it('keeps the corporate notes and the comment on the costs', () => {
@@ -2735,10 +2766,10 @@ describe('the monthly report', () => {
 
     it('says nothing about a week, or about prices, cleaning or what was on', () => {
         for (const part of [mail.html, mail.text]) {
-            expect(part).not.toMatch(/this week|last week|Weekly|What was on|Cleaning|Prices and suppliers/)
+            expect(part).not.toMatch(/this week|last week|Weekly|What was on|Cleaning|Prices and suppliers|four weeks/)
         }
-        expect(mail.html).toContain('Nothing written for these four weeks.')
-        expect(mail.html).toContain('Easier to read there, with each of the four weeks a click away.')
+        expect(mail.html).toContain('Nothing written this month.')
+        expect(mail.html).toContain('Easier to read there, with each week of the month a click away.')
     })
 
     it('fits a phone and stays well inside the size Gmail cuts at', () => {

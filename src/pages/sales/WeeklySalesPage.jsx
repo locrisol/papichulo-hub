@@ -7,7 +7,7 @@ import { useRestaurant } from '@/context/restaurant'
 import { useConfirm } from '@/context/confirm'
 import { useRecountBadges } from '@/context/badges'
 import { fmtMoney, fmtPct, num } from '@/lib/format'
-import { todayISO, weekStartOf, weekDates, addDays, fullDate, weekMonthLabel, dayList, DAY_NAMES } from '@/lib/dates'
+import { todayISO, weekStartOf, weekDates, addDays, fullDate, weekMonthLabel, dayList, DAY_NAMES, weekFromLink } from '@/lib/dates'
 import { friendlyError, isPermissionError } from '@/lib/errors'
 import {
     tendersToShow, tenderVariance, mergeTenderSales, tenderValuesFromRecord, sameLabel, trackedCopy,
@@ -122,7 +122,9 @@ export default function WeeklySalesPage() {
     const confirm = useConfirm()
     const recountBadges = useRecountBadges()
 
-    const [weekStart, setWeekStart] = useState(weekStartOf(todayISO()))
+    // This week, or the week a link asks for (?week=): the Reports list sends
+    // a manager straight to the week with the days it is waiting on.
+    const [weekStart, setWeekStart] = useState(() => weekFromLink(new URLSearchParams(window.location.search).get('week')) || weekStartOf(todayISO()))
     // Raw value of the week picker. Kept separate from weekStart so choosing a
     // Wednesday does not rewrite the input to Sunday while the picker is open.
     const [pickerDate, setPickerDate] = useState(weekStart)

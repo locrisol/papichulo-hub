@@ -136,6 +136,17 @@ export function lastWeekStart() {
     return addDays(weekStartOf(todayISO()), -7)
 }
 
+// The week a link asks for, ?week=2026-11-29: the Sunday of the date given,
+// or null when there is none or it is not a real date. The Reports list sends
+// a manager to the week with the days it is asking for, rather than to this
+// week or last, where they would have to go looking.
+export function weekFromLink(value) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return null
+    const d = new Date(value + 'T00:00:00')
+    if (Number.isNaN(d.getTime()) || toISODate(d) !== value) return null
+    return weekStartOf(value)
+}
+
 // The first day of the month containing the given date.
 export function monthStart(dateStr) {
     const d = new Date(dateStr + 'T00:00:00')
