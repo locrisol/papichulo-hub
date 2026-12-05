@@ -12,6 +12,8 @@ import {
     nextColour,
     POSITION_COLOURS,
     employeeRow,
+    newPermissionArrived,
+    keepRenewal,
     EMPTY_EMPLOYEE,
 } from '@/lib/team'
 
@@ -303,5 +305,96 @@ describe('employeeRow', () => {
         const row = employeeRow({ ...EMPTY_EMPLOYEE, fullName: 'Ana' })
         expect(Object.keys(row)).toHaveLength(16)
         expect(Object.keys(EMPTY_EMPLOYEE)).toHaveLength(16)
+    })
+})
+
+// His ask of 1 December 2026: a renewal that has come through, put in at once.
+describe('a new permission after a renewal', () => {
+    const waiting = {
+        ...EMPTY_EMPLOYEE,
+        fullName: 'Ana',
+        workPermission: 'stamp2',
+        workPermissionExpires: '2026-09-18',
+        permissionRenewalApplied: '2026-08-25',
+        permissionRenewalReference: 'OREG2026000000000',
+    }
+
+    it('empties the expiry for the new one and takes the renewal and its number off', () => {
+        const form = newPermissionArrived(waiting)
+        expect(form.workPermissionExpires).toBe('')
+        expect(form.permissionRenewalApplied).toBe('')
+        expect(form.permissionRenewalReference).toBe('')
+        expect(form.workPermission).toBe('stamp2')
+        expect(form.renewalDone).toEqual({
+            permission: 'stamp2', expires: '2026-09-18', applied: '2026-08-25', reference: 'OREG2026000000000',
+        })
+    })
+
+    it('saves the new expiry with no renewal date and no OREG number', () => {
+        const row = employeeRow({ ...newPermissionArrived(waiting), workPermissionExpires: '2028-09-20' })
+        expect(row.work_permission_expires).toBe('2028-09-20')
+        expect(row.permission_renewal_applied).toBe(null)
+        expect(row.permission_renewal_reference).toBe(null)
+        expect(row).not.toHaveProperty('renewalDone')
+    })
+
+    it('puts everything back on Not yet, even after a date was typed', () => {
+        const typed = { ...newPermissionArrived(waiting), workPermissionExpires: '2028-09-20' }
+        const back = keepRenewal(typed)
+        expect(back.workPermissionExpires).toBe('2026-09-18')
+        expect(back.permissionRenewalApplied).toBe('2026-08-25')
+        expect(back.permissionRenewalReference).toBe('OREG2026000000000')
+        expect(back.renewalDone).toBe(null)
+    })
+
+    it('saves a changed stamp, and puts the old one back on Not yet', () => {
+        const changed = { ...newPermissionArrived(waiting), workPermission: 'stamp1g', workPermissionExpires: '2028-09-20' }
+        expect(employeeRow(changed).work_permission).toBe('stamp1g')
+        expect(keepRenewal(changed).workPermission).toBe('stamp2')
+    })
+
+    it('leaves a form with nothing pressed as it is', () => {
+        expect(keepRenewal(waiting)).toBe(waiting)
+    })
+
+    it('will not save until the new expiry is in', () => {
+        expect(employeeProblem(newPermissionArrived(waiting), '2026-12-05'))
+            .toBe('Enter when the new permission expires.')
+    })
+
+    it('will not save a new permission that ends before the old one did', () => {
+        const form = newPermissionArrived(waiting)
+        expect(employeeProblem({ ...form, workPermissionExpires: '2026-09-01' }, '2026-12-05'))
+            .toMatch(/has to run past the old one's expiry, 18\/09\/2026/)
+        expect(employeeProblem({ ...form, workPermissionExpires: '2026-09-18' }, '2026-12-05'))
+            .toMatch(/has to run past/)
+        expect(employeeProblem({ ...form, workPermissionExpires: '2028-09-20' }, '2026-12-05')).toBeNull()
+    })
+
+    // Stamp 4, or citizenship: the roster never checks a date for those.
+    it('does not ask for an expiry when the new stamp has no restriction', () => {
+        const form = { ...newPermissionArrived(waiting), workPermission: 'unrestricted' }
+        expect(employeeProblem(form, '2026-12-05')).toBeNull()
+        expect(employeeRow(form).work_permission_expires).toBe(null)
+    })
+})
+
+// The box for the OREG number only shows beside a renewal date. Cleared by hand
+// before this, the date went and the number stayed underneath, out of sight.
+describe('the OREG number without a renewal date', () => {
+    it('is not saved', () => {
+        const row = employeeRow({
+            ...EMPTY_EMPLOYEE, fullName: 'Ana',
+            workPermissionExpires: '2027-04-18', permissionRenewalReference: 'OREG2026000000000',
+        })
+        expect(row.permission_renewal_reference).toBe(null)
+    })
+
+    it('is saved beside one', () => {
+        const row = employeeRow({
+            ...EMPTY_EMPLOYEE, fullName: 'Ana',
+            permissionRenewalApplied: '2026-08-25', permissionRenewalReference: 'OREG2026000000000',
+        })
+        expect(row.permission_renewal_reference).toBe('OREG2026000000000')
     })
 })

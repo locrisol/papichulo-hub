@@ -2,6 +2,9 @@
 //
 // No React in here, the same split the rest of lib uses.
 
+import { fullDate } from '@/lib/dates'
+import { permissionFor } from '@/lib/workRules'
+
 // The colours a position can be given.
 //
 // Not a free colour picker. Two positions that look alike on a timeline are
@@ -149,9 +152,59 @@ export const EMPTY_EMPLOYEE = {
     foodSafetyLevel: '', foodSafetyIssued: '', foodSafetyExpires: '',
 }
 
+// A renewal that has come through, taken off the form in one go.
+//
+// His ask of 1 December 2026. When somebody's new permission arrived there was
+// no way to say so: he had to unlock the expiry and type the new one, then
+// unlock the renewal date and clear it. The OREG number looked as if it went
+// too, because its box only shows while there is a renewal date, but it stayed
+// on the record underneath. Three people still had one on 1 December, months
+// after their new permission came.
+//
+// The stamp opens as well, still on the old one. It usually stays the same,
+// but a renewal can come back as a different stamp, Stamp 1G to Stamp 4 say,
+// and that is the moment to change it (his answer of 5 December 2026).
+//
+// The old stamp, expiry, renewal date and OREG number are kept on the form
+// until it is saved, so the new expiry can be checked against the old one and
+// the whole thing undone with Not yet. Nothing keeps them after the save: the
+// change log already records every one of them as the "from" of that update.
+export function newPermissionArrived(form) {
+    return {
+        ...form,
+        renewalDone: {
+            permission: form.workPermission,
+            expires: form.workPermissionExpires,
+            applied: form.permissionRenewalApplied,
+            reference: form.permissionRenewalReference,
+        },
+        workPermissionExpires: '',
+        permissionRenewalApplied: '',
+        permissionRenewalReference: '',
+    }
+}
+
+// Not yet: everything back as it was before New permission arrived.
+export function keepRenewal(form) {
+    const done = form.renewalDone
+    if (!done) return form
+    return {
+        ...form,
+        renewalDone: null,
+        workPermission: done.permission ?? form.workPermission,
+        workPermissionExpires: done.expires,
+        permissionRenewalApplied: done.applied,
+        permissionRenewalReference: done.reference,
+    }
+}
+
 // Empty boxes are stored as nothing rather than as a nought or an empty
 // string. A date the database can read as a date is the whole point of
 // ended_on, and '' is not one.
+//
+// The OREG number is saved only beside a renewal date. Its box is hidden once
+// the date is cleared, so a number left behind could never be seen or changed
+// again, and it is not something to keep about a person for no reason.
 export function employeeRow(form) {
     return {
         full_name: form.fullName.trim(),
@@ -166,7 +219,9 @@ export function employeeRow(form) {
         work_permission: form.workPermission || null,
         work_permission_expires: form.workPermissionExpires || null,
         permission_renewal_applied: form.permissionRenewalApplied || null,
-        permission_renewal_reference: form.permissionRenewalReference || null,
+        permission_renewal_reference: form.permissionRenewalApplied
+            ? (form.permissionRenewalReference || null)
+            : null,
         food_safety_level: form.foodSafetyLevel || null,
         food_safety_issued: form.foodSafetyIssued || null,
         food_safety_expires: form.foodSafetyExpires || null,
@@ -177,8 +232,21 @@ export function employeeRow(form) {
 //
 // Returns the first problem as a sentence, because a form with one field
 // wrong should say what is wrong, not colour four boxes red.
-export function employeeProblem({ fullName, startedOn, endedOn, dateOfBirth }, today) {
+export function employeeProblem({
+    fullName, startedOn, endedOn, dateOfBirth, workPermission, workPermissionExpires, renewalDone,
+}, today) {
     if (!fullName?.trim()) return 'Enter a name.'
+
+    // A new permission with no expiry would save as no permission date at all,
+    // which the roster reads as nothing to check. Not asked for when the new
+    // stamp is one with no restriction, which the roster never checks a date
+    // for. One that ends before the old one is a date typed in the wrong box.
+    if (renewalDone && !workPermissionExpires && permissionFor(workPermission).expires) {
+        return 'Enter when the new permission expires.'
+    }
+    if (renewalDone?.expires && workPermissionExpires && workPermissionExpires <= renewalDone.expires) {
+        return `The new permission has to run past the old one's expiry, ${fullDate(renewalDone.expires)}.`
+    }
     if (endedOn && startedOn && endedOn < startedOn) {
         return 'The last day cannot be before the first day.'
     }
