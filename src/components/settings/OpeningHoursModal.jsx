@@ -25,8 +25,10 @@ import ErrorBanner from '@/components/ui/ErrorBanner'
 // This is the usual week plus one set of bank holiday hours, since every bank
 // holiday opens the same here and a date somebody has to remember to fill in
 // each August is a date that gets forgotten. A single day that is not like the
-// others, a late night for a concert or an early close for renovations, is set
-// on the roster against that day rather than here.
+// others, a late night for a concert or an early close for renovations, is not
+// set here. It is set under Special days in Restaurant settings, which takes a
+// run of days at once and lists what is coming up, or on the roster against that
+// day through its Options. Both write the same rows.
 export default function OpeningHoursModal({ onClose }) {
     const { activeRestaurant, setActiveRestaurant } = useRestaurant()
 
@@ -99,7 +101,7 @@ export default function OpeningHoursModal({ onClose }) {
             <div>
                 <ModalSection
                     title="The usual week"
-                    description="The roster uses this to mark opening and closing shifts, and to print Closing instead of a time on anything that runs past the end of the day."
+                    description="The roster uses this to mark opening and closing shifts, and to print Closing instead of a time on anything that runs past the end of the day. Days that differ, like Christmas, go under Special days."
                 >
 
                 {error && <ErrorBanner className="mb-4">{error}</ErrorBanner>}

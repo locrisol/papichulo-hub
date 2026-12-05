@@ -7,6 +7,7 @@ import SalesPlatformsModal from '@/components/settings/SalesPlatformsModal'
 import SalesTendersModal from '@/components/settings/SalesTendersModal'
 import CostTargetModal from '@/components/costs/CostTargetModal'
 import OpeningHoursModal from '@/components/settings/OpeningHoursModal'
+import SpecialDaysModal from '@/components/settings/SpecialDaysModal'
 import PlacesNearUsModal from '@/components/settings/PlacesNearUsModal'
 import BreakRulesModal from '@/components/settings/BreakRulesModal'
 import RosterRulesModal from '@/components/settings/RosterRulesModal'
@@ -15,6 +16,7 @@ import { REPRINT_EVERY_MONTHS } from '@/lib/allergenSheet'
 import { anchorOf, periodOf, periodWords } from '@/lib/payPeriod'
 import { resolveTarget, describeTargets } from '@/lib/costTargets'
 import { friendlyError } from '@/lib/errors'
+import { loadDayNotes, comingUp, summaryOf } from '@/lib/specialDays'
 import { DEFAULT_BREAK_RULES, BANK_HOLIDAY } from '@/lib/roster'
 import { DEFAULT_RULES } from '@/lib/workRules'
 import { numberField } from '@/lib/numberInput'
@@ -74,6 +76,12 @@ export default function RestaurantPage() {
     const [showPlatformsModal, setShowPlatformsModal] = useState(false)
     const [showTendersModal, setShowTendersModal] = useState(false)
     const [showHoursModal, setShowHoursModal] = useState(false)
+    const [showSpecialModal, setShowSpecialModal] = useState(false)
+    // The days set from today on, for the Special days card, with the
+    // restaurant they were read for. Until a read for this restaurant lands the
+    // card says Loading rather than Nothing set, or another restaurant's days.
+    const [dayNotes, setDayNotes] = useState({ id: null, notes: null, failed: false })
+    const [daysRefresh, setDaysRefresh] = useState(0)
     const [showPlacesModal, setShowPlacesModal] = useState(false)
     const [showBreaksModal, setShowBreaksModal] = useState(false)
     const [showRulesModal, setShowRulesModal] = useState(false)
@@ -117,6 +125,21 @@ export default function RestaurantPage() {
         }
         load()
     }, [activeRestaurant, refresh])
+
+    // Read again when the Special days dialog closes, since the card is a
+    // summary of what that dialog holds. A reply that comes back after the
+    // restaurant was switched is dropped.
+    const restaurantId = activeRestaurant?.id
+    useEffect(() => {
+        if (!restaurantId) return
+        let live = true
+        async function loadDays() {
+            const { notes, error: e1 } = await loadDayNotes(supabase, restaurantId, todayISO())
+            if (live) setDayNotes({ id: restaurantId, notes: e1 ? null : notes, failed: !!e1 })
+        }
+        loadDays()
+        return () => { live = false }
+    }, [restaurantId, daysRefresh])
 
     // **It saves when you leave a box, the way the Timesheet and the Report do.**
     //
@@ -166,6 +189,10 @@ export default function RestaurantPage() {
     const openingSummary = openDays === 0
         ? 'Not set yet. Until they are, the roster cannot mark opening or closing shifts.'
         : `Open ${openDays} ${openDays === 1 ? 'day' : 'days'} a week.${bankSummary}`
+
+    const daysHere = dayNotes.id === restaurantId ? dayNotes : null
+    const specialSummary = daysHere?.notes
+        && summaryOf(comingUp(daysHere.notes, activeRestaurant?.opening_hours, todayISO()))
 
     const ladder = activeRestaurant?.break_rules?.length
         ? [...activeRestaurant.break_rules].sort((a, b) => b.hours - a.hours)
@@ -642,6 +669,30 @@ export default function RestaurantPage() {
                         </div>
                     </div>
 
+                    {/* One-off days, under the usual week they depart from. The
+                        same rows the roster's day Options writes. */}
+                    <div className={`${card} p-6 mb-4`}>
+                        <div className="flex items-center justify-between gap-4 flex-wrap">
+                            <div>
+                                <h3 className="text-sm font-semibold text-gray-900">Special days</h3>
+                                <p className="text-xs text-muted mt-1">
+                                    {daysHere?.failed
+                                        ? 'The special days could not be read. Open them to try again.'
+                                        : specialSummary
+                                            ? [specialSummary.set, specialSummary.unset].filter(Boolean).join(' ')
+                                            : 'Loading...'}
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setShowSpecialModal(true)}
+                                className={secondaryButton}
+                            >
+                                Set special days
+                            </button>
+                        </div>
+                    </div>
+
                     <div className={`${card} p-6 mb-4`}>
                         <div className="flex items-center justify-between gap-4 flex-wrap">
                             <div>
@@ -737,6 +788,11 @@ export default function RestaurantPage() {
             )}
 
             {showHoursModal && <OpeningHoursModal onClose={() => setShowHoursModal(false)} />}
+            {showSpecialModal && (
+                <SpecialDaysModal
+                    onClose={() => { setShowSpecialModal(false); setDaysRefresh(n => n + 1) }}
+                />
+            )}
             {showBreaksModal && <BreakRulesModal onClose={() => setShowBreaksModal(false)} />}
             {showRulesModal && <RosterRulesModal onClose={() => setShowRulesModal(false)} />}
         </>
