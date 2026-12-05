@@ -42,7 +42,10 @@ import ReportWhatWasOn from '@/components/reports/ReportWhatWasOn'
 import useCleaningWeek from '@/components/reports/useCleaningWeek'
 import ReportCleaning from '@/components/reports/ReportCleaning'
 import { claimActions } from '@/lib/invoiceReport'
-import { fourWeeksOf, fourWeekFigures, fourWeekBlockers, fourWeekWarnings, weeksToday } from '@/lib/fourWeekReport'
+import {
+    monthOf, monthFigures, monthBlockers, monthWarnings, monthOnline, weeksToday, overheadsUntyped, isMonthly,
+    missingDaysHeld, monthDelivery, deliveryUntyped,
+} from '@/lib/monthReport'
 import MonthlyReport from '@/components/reports/MonthlyReport'
 import { costFromPaid, movePreferred, canJoinCodes, canBuyBoth } from '@/lib/priceEvents'
 import { claimKind } from '@/lib/invoiceClaims'
@@ -52,6 +55,7 @@ import AddSection from '@/components/reports/AddSection'
 import Recipients from '@/components/reports/Recipients'
 import PublishBar from '@/components/reports/PublishBar'
 import WeekChart from '@/components/reports/WeekChart'
+import PageChart from '@/components/reports/PageChart'
 import BackButton from '@/components/ui/BackButton'
 import { can, RESTAURANT_CONFIG } from '@/lib/access'
 import ErrorBanner from '@/components/ui/ErrorBanner'
@@ -82,13 +86,14 @@ export default function ReportPage() {
 
     const [report, setReport] = useState(null)
     const recountBadges = useRecountBadges()
-    // A monthly report (weeks 4, his, 13 November 2026) is the four weekly
-    // reports as they were sent, added up. `weeks` is those four as they are
-    // now, `today` the same weeks read again from the till and the invoices,
-    // for the warning when one has changed since it was sent (null when that
-    // could not be read: a warning lost, never a reason to hold it).
-    const monthly = report?.weeks === 4
-    const [month, setMonth] = useState({ weeks: [], today: null })
+    // A monthly report (weeks 4): a calendar month, read from its own days
+    // (his, 1 December 2026; see monthReport.js). `weeks` is the weekly
+    // reports touching the month as they are now, `today` the same weeks read
+    // again from the till and the invoices, for the warning when one changed
+    // after its mail went (null when that could not be read: a warning lost,
+    // never a reason to hold it).
+    const monthly = isMonthly(report)
+    const [month, setMonth] = useState({ weeks: [], today: null, missing: [] })
 
     // Opening a published report is the one badge that looking clears: an
     // owner's Reports count is the reports they have not opened. Saved for
@@ -206,7 +211,9 @@ export default function ReportPage() {
     // what it said then: the typed figure as the cost, against our own week.
     const plItems = sections.find(s => s.key === 'profit_loss')?.items || []
     const frozenOnline = (figures?.platforms || []).filter(p => p.bucket === 'online_platform')
-    const delivery = !report ? []
+    // A monthly report has its own: one figure typed for the month a
+    // platform (his, 5 December 2026), in monthLines below.
+    const delivery = !report || monthly ? []
         : report.status !== 'published'
             ? deliveryRows({ platforms: onlinePlatforms, items: plItems, days: around, weekStart: report.week_start })
             : num(figures?.version) >= 2
@@ -233,6 +240,10 @@ export default function ReportPage() {
                         legacy: true,
                     }
                 })
+    // A monthly report's platforms: what was typed for each for the month and
+    // the share it kept of what it took. A sent one draws from the same lines,
+    // which cannot change once it has gone, against what it was sent with.
+    const monthLines = monthly ? monthDelivery({ platforms, items: plItems, taken }) : []
     const deliveryHeld = report?.status === 'draft' && !monthly
         ? deliveryBlockers({ weekStart: report.week_start, rows: delivery, days: around })
         : []
@@ -244,7 +255,7 @@ export default function ReportPage() {
     const [toDecide, setToDecide] = useState(0)
     const reviewHeld = report?.status === 'draft' && toDecide > 0
         ? [{
-            text: `${toDecide} invoice ${toDecide === 1 ? 'line' : 'lines'} from this week or earlier `
+            text: `${toDecide} invoice ${toDecide === 1 ? 'line' : 'lines'} from this ${monthly ? 'month' : 'week'} or earlier `
                 + `${toDecide === 1 ? 'is' : 'are'} still waiting for a decision.`,
             to: '/invoices/import#waiting',
             link: 'Decide them',
@@ -255,9 +266,16 @@ export default function ReportPage() {
     const unsaid = report?.status === 'draft' && !monthly && sections.some(s => s.key === 'online_sales')
         ? platformsUnsaid(sections.find(s => s.key === 'online_sales')?.items || [], onlinePlatforms)
         : []
-    // A monthly report waits for its four weeks, each sent with its figures.
+    // A monthly report waits for every one of its days to be entered, for the
+    // weeks it owns to be sent, since their reviews and refunds are its own,
+    // for every overhead line and every platform to be typed, and for the
+    // invoice lines up to its last day to be decided.
     const held = monthly
-        ? (report.status === 'draft' ? fourWeekBlockers(month.weeks, report.week_start) : [])
+        ? (report.status === 'draft'
+            ? [...month.missing, ...monthBlockers(monthOf(report.week_start), month.weeks),
+                ...overheadsUntyped(plItems, report.week_start),
+                ...deliveryUntyped(monthLines, report.week_start), ...reviewHeld]
+            : [])
         : [...deliveryHeld, ...reviewHeld, ...unsaid]
     const specs = chartSpecs({ onlinePlatforms, corporatePlatforms, deliveryTarget: targets.delivery })
 
@@ -333,7 +351,7 @@ export default function ReportPage() {
                     items: (s.report_items || []).slice().sort((a, b) => a.sort_order - b.sort_order),
                 })))
 
-            if (head.weeks === 4) return loadMonthly(head, stop)
+            if (isMonthly(head)) return loadMonthly(head, stop)
 
             const weekStart = head.week_start
             const end = addDays(weekStart, 6)
@@ -487,6 +505,50 @@ export default function ReportPage() {
             setTaken(totals)
 
             // The last twelve months up to this week, for the charts.
+            const lostHistory = await readHistory(head, weekStart, allPlatforms, shownPlatforms)
+            if (lostHistory) return stop(lostHistory)
+
+            // The team, for the paperwork lines. Only the fields the
+            // section reads, so a mail built from this cannot carry anything
+            // else about anybody.
+            const { data: team, error: teamError } = await supabase
+                .from('employees')
+                .select('id, full_name, started_on, ended_on, on_trial, food_safety_expires, work_permission, work_permission_expires, permission_renewal_applied')
+                .eq('restaurant_id', head.restaurant_id)
+            if (teamError) return stop(teamError)
+            setEmployees(team || [])
+
+            // Targets are looked up for the week being reported on rather than
+            // taken from today's settings, so a target changed in September
+            // does not change how an August week is judged.
+            const { data: overrides, error: targetError } = await supabase
+                .from('cost_target_overrides')
+                .select('*')
+                .eq('restaurant_id', head.restaurant_id)
+            if (targetError) return stop(targetError)
+
+            // A sent report was judged against the targets frozen into it.
+            // Worked out again, a default changed since repainted it.
+            if (head.status === 'published' && head.figures?.targets) setTargets(head.figures.targets)
+            else setTargets({
+                food: resolveTarget(overrides || [], 'food', weekStart, num(activeRestaurant?.food_cost_target)),
+                labour: resolveTarget(overrides || [], 'labour', weekStart, num(activeRestaurant?.labour_cost_target)),
+                packaging: resolveTarget(overrides || [], 'packaging', weekStart, num(activeRestaurant?.packaging_cost_target)),
+                // What each delivery platform should keep under, of what it
+                // took. Drawn on the delivery chart as its line.
+                delivery: resolveTarget(overrides || [], 'delivery', weekStart, num(activeRestaurant?.delivery_cost_target)),
+            })
+
+            setReadFailed('')
+            setLoading(false)
+        }
+
+        // The last twelve months up to the week starting `weekStart`, for the
+        // charts. A monthly report asks for its last week's, so its charts are
+        // a week's, week by week (his pick, 16 November 2026). Gives back the
+        // read that failed, or nothing.
+        async function readHistory(head, weekStart, allPlatforms, shownPlatforms) {
+            const end = addDays(weekStart, 6)
             //
             // One read over the whole range and folded into weeks here, rather
             // than fifty two round trips. A year of days is under four hundred
@@ -530,7 +592,7 @@ export default function ReportPage() {
             // The charts go out as pictures, so a year that did not come back
             // would be mailed as a line along the bottom.
             const lost = hDays.error || hSpend.error || hLabour.error || hReports.error
-            if (lost) return stop(lost)
+            if (lost) return lost
 
             const trading = (hDays.data || []).filter(d => !d.is_closed)
             const netWeeks = byWeek(trading, 'sale_date', d => d.net_sales)
@@ -614,58 +676,26 @@ export default function ReportPage() {
                 // What each platform kept of what it took, for the delivery chart.
                 return { ...row, ...deliveryRates(row, shownPlatforms) }
             }))
-
-            // The team, for the paperwork lines. Only the fields the
-            // section reads, so a mail built from this cannot carry anything
-            // else about anybody.
-            const { data: team, error: teamError } = await supabase
-                .from('employees')
-                .select('id, full_name, started_on, ended_on, on_trial, food_safety_expires, work_permission, work_permission_expires, permission_renewal_applied')
-                .eq('restaurant_id', head.restaurant_id)
-            if (teamError) return stop(teamError)
-            setEmployees(team || [])
-
-            // Targets are looked up for the week being reported on rather than
-            // taken from today's settings, so a target changed in September
-            // does not change how an August week is judged.
-            const { data: overrides, error: targetError } = await supabase
-                .from('cost_target_overrides')
-                .select('*')
-                .eq('restaurant_id', head.restaurant_id)
-            if (targetError) return stop(targetError)
-
-            // A sent report was judged against the targets frozen into it.
-            // Worked out again, a default changed since repainted it.
-            if (head.status === 'published' && head.figures?.targets) setTargets(head.figures.targets)
-            else setTargets({
-                food: resolveTarget(overrides || [], 'food', weekStart, num(activeRestaurant?.food_cost_target)),
-                labour: resolveTarget(overrides || [], 'labour', weekStart, num(activeRestaurant?.labour_cost_target)),
-                packaging: resolveTarget(overrides || [], 'packaging', weekStart, num(activeRestaurant?.packaging_cost_target)),
-                // What each delivery platform should keep under, of what it
-                // took. Drawn on the delivery chart as its line.
-                delivery: resolveTarget(overrides || [], 'delivery', weekStart, num(activeRestaurant?.delivery_cost_target)),
-            })
-
-            setReadFailed('')
-            setLoading(false)
+            return null
         }
 
-        // A monthly report reads its four weekly reports, never the till or the
-        // invoices for its figures: they are the four weeks as they were sent,
-        // added up, so they agree with the four mails the owners already have. A
-        // sent one reads what it was sent with. The till, the invoices and the
-        // hours are read only to say when a week has changed since it went.
+        // A monthly report reads the month's own days: the till, the invoices
+        // and the hours from the 1st to its last day, read over the weeks that
+        // touch it so a refund claim counted on the Sunday before the 1st can
+        // be placed (monthSpend). The weekly reports touching it are read for
+        // the reviews and refunds of the weeks it owns, and to say when a week
+        // reads differently from its mail. A sent one reads what it was sent
+        // with.
         async function loadMonthly(head, stop) {
-            const block = fourWeeksOf(head.week_start)
-            const from = block.start
-            const to = block.end
-            const [four, ownerRows, place, days, spend, labour] = await Promise.all([
+            const month = monthOf(head.week_start)
+            const sentFigures = head.status === 'published' ? head.figures : null
+            const [touching, ownerRows, place, days, spend, labour, plats, overrides] = await Promise.all([
                 supabase.from('weekly_reports')
-                    .select('id, week_start, status, send_count, published_at, figures, charts, '
-                        + 'report_sections(key, report_items(kind, key, label, amount, carried_from, meta, sort_order))')
+                    .select('id, week_start, status, send_count, published_at, figures, '
+                        + 'report_sections(key, report_items(kind, key, label, amount, carried_from, meta, note, sort_order))')
                     .eq('restaurant_id', head.restaurant_id)
                     .eq('weeks', 1)
-                    .in('week_start', block.weeks),
+                    .in('week_start', month.weeks.map(w => w.start)),
                 supabase.from('users')
                     .select('id, full_name')
                     .eq('restaurant_id', head.restaurant_id)
@@ -676,37 +706,98 @@ export default function ReportPage() {
                     .select('report_recipients')
                     .eq('id', head.restaurant_id).maybeSingle(),
                 supabase.from('sales_records')
-                    .select('sale_date, net_sales, gross_sales, is_closed')
+                    .select('sale_date, net_sales, gross_sales, platform_sales, is_closed')
                     .eq('restaurant_id', head.restaurant_id)
-                    .gte('sale_date', from).lte('sale_date', to),
+                    .gte('sale_date', month.from).lte('sale_date', month.to),
                 everyRow(() => supabase.from('invoice_cost_by_category')
                     .select('cost_date, category, amount, came_from')
                     .eq('restaurant_id', head.restaurant_id)
-                    .gte('cost_date', from).lte('cost_date', to)
+                    .gte('cost_date', month.from).lte('cost_date', month.to)
                     .order('cost_date').order('category').order('amount')),
                 supabase.from('labour_by_day')
                     .select('entry_date, labour_cost')
                     .eq('restaurant_id', head.restaurant_id)
-                    .gte('entry_date', from).lte('entry_date', to),
+                    .gte('entry_date', month.from).lte('entry_date', month.to),
+                supabase.from('sales_platforms')
+                    .select('*')
+                    .eq('restaurant_id', head.restaurant_id)
+                    .order('sort_order'),
+                supabase.from('cost_target_overrides')
+                    .select('*')
+                    .eq('restaurant_id', head.restaurant_id),
             ])
             setExtrasRead(!place.error)
-            const failed = four.error || ownerRows.error || place.error
+            const failed = touching.error || ownerRows.error || place.error || days.error || spend.error
+                || labour.error || plats.error || overrides.error
             if (failed) return stop(failed)
 
-            const weeks = (four.data || []).map(w => ({
+            const weeks = (touching.data || []).map(w => ({
                 ...w,
                 sections: (w.report_sections || []).map(sec => ({ key: sec.key, items: sec.report_items || [] })),
             }))
-            const lost = days.error || spend.error || labour.error
             setMonth({
                 weeks,
-                today: lost ? null : weeksToday({ start: from, days: (days.data || []).filter(d => !d.is_closed), spend: spend.data || [], labour: labour.data || [] }),
+                today: weeksToday({ month, days: days.data || [], spend: spend.data || [], labour: labour.data || [] }),
+                // A day of the month with nothing entered holds it, the way
+                // it holds Start on the list.
+                missing: missingDaysHeld(month, days.data || []),
             })
-            const shown = head.status === 'published' && head.figures ? head.figures : fourWeekFigures(weeks)
-            setFigures(shown)
-            setTargets(shown.targets || {})
             setOwners(ownerRows.data || [])
             setExtras(place.data?.report_recipients || [])
+
+            // The platforms that took money on the month's days, or those it
+            // was sent with, and what each took on those days.
+            const allPlatforms = keyedPlatforms(plats.data)
+            const inMonth = (days.data || []).filter(d => d.sale_date >= month.start && d.sale_date <= month.end)
+            const shownPlatforms = sentFigures?.platforms
+                ? allPlatforms.filter(p => sentFigures.platforms.some(f => f.id === p.id))
+                : platformsToShow(allPlatforms, inMonth.map(d => d.platform_sales))
+            setPlatforms(shownPlatforms)
+            const takenNow = Object.fromEntries(shownPlatforms.map(p => [p.id, sentFigures?.platforms
+                ? num(sentFigures.platforms.find(f => f.id === p.id)?.taken)
+                : platformTaken(days.data, p.key, month.start, month.end)]))
+            setTaken(takenNow)
+
+            if (sentFigures) {
+                setFigures(sentFigures)
+                setTargets(sentFigures.targets || {})
+            } else {
+                const all = (head.report_sections || []).flatMap(sec => sec.report_items || [])
+                const owned = weeks.filter(w => month.owned.includes(w.week_start))
+                const live = monthFigures({
+                    month,
+                    days: days.data || [],
+                    spend: spend.data || [],
+                    labour: labour.data || [],
+                    overheads: all.filter(i => i.kind === 'overhead'),
+                    delivery: monthDelivery({ platforms: shownPlatforms, items: all, taken: takenNow }).filter(r => r.typed),
+                })
+                live.month.online = monthOnline(owned, shownPlatforms.filter(p => p.bucket === 'online_platform').map(p => p.id))
+                // The platforms and what each took, in the shape a sent one
+                // freezes them, so the page draws a draft and a sent month alike.
+                live.platforms = shownPlatforms.map(p => ({ id: p.id, name: p.name, bucket: p.bucket, taken: takenNow[p.id] || 0 }))
+                setFigures(live)
+                // Judged against the targets in force on the 1st, the way a
+                // week is against its Sunday's.
+                setTargets({
+                    food: resolveTarget(overrides.data || [], 'food', month.start, num(activeRestaurant?.food_cost_target)),
+                    labour: resolveTarget(overrides.data || [], 'labour', month.start, num(activeRestaurant?.labour_cost_target)),
+                    packaging: resolveTarget(overrides.data || [], 'packaging', month.start, num(activeRestaurant?.packaging_cost_target)),
+                    delivery: resolveTarget(overrides.data || [], 'delivery', month.start, num(activeRestaurant?.delivery_cost_target)),
+                })
+
+                // Invoice lines up to the month's last day still on Review
+                // hold it, the same as a week.
+                const waiting = await readToDecide(head.restaurant_id, { upTo: month.end })
+                if (waiting.error) return stop(waiting.error)
+                setToDecide(waiting.lines.length)
+            }
+
+            // The charts end at the last week the month owns, a point a week
+            // (his, 16 November 2026).
+            const lostHistory = await readHistory(head, month.lastOwned, allPlatforms, shownPlatforms)
+            if (lostHistory) return stop(lostHistory)
+
             setReadFailed('')
             setLoading(false)
         }
@@ -769,8 +860,10 @@ export default function ReportPage() {
         if (!pl) return
         const key = label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'line'
         const order = pl.items.filter(i => i.kind === 'overhead').length
+        // A monthly report's line starts untyped, so it is asked for rather
+        // than sent as nought (overheadsUntyped).
         return write(() => supabase.from('report_items').insert({
-            section_id: pl.id, kind: 'overhead', key, label, amount: 0, sort_order: order,
+            section_id: pl.id, kind: 'overhead', key, label, amount: monthly ? null : 0, sort_order: order,
         }))
     }
 
@@ -879,8 +972,30 @@ export default function ReportPage() {
     // change what a report sent in September said. So they are frozen here
     // beside the figures, and the mail reads the frozen copy.
     function frozenFigures() {
-        // A monthly report freezes the four weeks added up, as the page shows them.
-        if (monthly) return figuresToStore(figures)
+        // A monthly report freezes the month as the page shows it: its
+        // figures, its platforms and what each took, the targets, and the
+        // weeks it was sent beside, so one sent again afterwards is spotted.
+        if (monthly) {
+            return figuresToStore({
+                ...figures,
+                platforms: platforms.map(p => ({
+                    id: p.id, name: p.name, bucket: p.bucket,
+                    taken: taken[p.id] || 0,
+                    mark: p.bucket === 'catering' ? accountColour(corporatePlatforms, p.id) : brandFor(p.name).mark,
+                    colour: p.bucket === 'catering' ? accountColour(corporatePlatforms, p.id) : brandFor(p.name).ink,
+                })),
+                targets,
+                month: {
+                    ...figures.month,
+                    weeks: month.weeks.map(w => ({
+                        week_start: w.week_start,
+                        send_count: num(w.send_count),
+                        published_at: w.published_at || null,
+                        status: w.status,
+                    })),
+                },
+            })
+        }
         const { people, food, permits } = paperworkFor(employees, report.week_start, todayISO())
 
         return figuresToStore({
@@ -977,13 +1092,6 @@ export default function ReportPage() {
         return true
     }
 
-    // A monthly report has no charts of its own: week 4's, drawn week by week
-    // up to the end of the block when it was sent.
-    function lastWeekCharts() {
-        const last = [...month.weeks].sort((a, b) => (a.week_start < b.week_start ? 1 : -1))[0]
-        return last?.charts || null
-    }
-
     async function publish() {
         const check = publishCheck(sections, figures, held)
         if (readFailed || check.blockers.length > 0) return
@@ -1007,7 +1115,7 @@ export default function ReportPage() {
             // The pictures first. They have to exist before the mail can point
             // at them, and a chart that will not draw is left out rather than
             // stopping the report.
-            const charts = monthly ? lastWeekCharts() : await uploadCharts({
+            const charts = await uploadCharts({
                 reportId: report.id, rows: history, onlinePlatforms, corporatePlatforms,
                 deliveryTarget: targets.delivery,
             })
@@ -1097,7 +1205,7 @@ export default function ReportPage() {
         setMailed(null)
         setSaving(true)
         try {
-            const charts = monthly ? lastWeekCharts() : await uploadCharts({
+            const charts = await uploadCharts({
                 reportId: report.id, rows: history, onlinePlatforms, corporatePlatforms,
                 deliveryTarget: targets.delivery, test: true,
             })
@@ -1426,8 +1534,12 @@ export default function ReportPage() {
                 sections={sections}
                 figures={figures}
                 weeks={month.weeks}
+                history={history}
+                specs={specs}
+                taken={taken}
+                delivery={monthLines}
                 blockers={blockers}
-                warnings={report.status === 'draft' ? fourWeekWarnings(month.weeks, month.today) : []}
+                warnings={report.status === 'draft' ? monthWarnings({ month: monthOf(report.week_start), figures, weeks: month.weeks, today: month.today }) : []}
                 canEdit={canEdit}
                 canWrite={isStoreManager}
                 saving={saving}
@@ -1442,6 +1554,8 @@ export default function ReportPage() {
                 on={{
                     publish, reopen, testSend, sendUnsent, changeRecipients,
                     addComment, saveComment, removeItem, renameSection, removeSection, addSection, savePlatformNote,
+                    saveOverhead, addOverhead, renameOverhead: (itemId, label) => saveItem(itemId, { label }),
+                    saveDelivery,
                 }}
             />
         )
@@ -1787,35 +1901,6 @@ function PricesBlock({ report, live, canEdit, busy, said, supportSection, handle
     )
 }
 
-// One chart on the page, from the spec that also draws it into the mail.
-//
-// The spec carries the series, the scale and the words; this carries where it
-// sits. Spreading it into WeekChart means a chart that gains a series gains it
-// in both places, which is the whole reason the specs left this file.
-function PageChart({ spec, rows }) {
-    if (!spec || spec.series.length === 0) return null
-    if (spec.platforms && spec.platforms.length === 0) return null
-
-    return (
-        <div className="mt-6 mb-5">
-            {spec.pageHeading && (
-                <p className="text-xs font-bold text-muted uppercase tracking-wider mb-2">
-                    {spec.title}
-                </p>
-            )}
-            <WeekChart rows={rows} {...spec} />
-            <p className="text-xs text-muted mt-2">{spec.caption}</p>
-        </div>
-    )
-}
-
-// Adding a section of your own.
-//
-// It appears on every week from now on, because the next report copies its
-// section list from this one. That is worth saying on the button, since it is
-// not what "add" usually means and it is the reason the feature exists: a
-// restaurant that wants a priorities follow-up every week should type that once
-// and never again.
 // What a platform's row adds to the frozen figures. Nothing for a platform
 // with no row, which is every corporate one.
 function deliveryFrozen(row) {

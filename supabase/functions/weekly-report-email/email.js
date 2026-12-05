@@ -439,18 +439,18 @@ function figures(rows) {
 // weeklyReport, kept equal by a test. A report can go out without hours or
 // invoices entered, and the page says so; the mail said nothing, so a week
 // with no labour went out with earnings far higher than they were.
-export function figureGaps(f) {
+export function figureGaps(f, span = 'week') {
     const out = []
     const days = f?.tradingDays
     if (f?.labourDays === 0) {
-        out.push('No hours have been entered for this week, so labour is counted as zero '
+        out.push(`No hours have been entered for this ${span}, so labour is counted as zero `
             + 'and net earnings are far higher than they really are.')
     } else if (days > 0 && f?.labourDays < days) {
         out.push(`Hours are entered for ${f.labourDays} of the ${days} days traded, `
             + 'so labour is lower than it really was.')
     }
-    if (f?.foodEntries === 0) out.push('No food invoices are dated in this week.')
-    if (f?.packagingEntries === 0) out.push('No packaging or cleaning invoices are dated in this week.')
+    if (f?.foodEntries === 0) out.push(`No food invoices are dated in this ${span}.`)
+    if (f?.packagingEntries === 0) out.push(`No packaging or cleaning invoices are dated in this ${span}.`)
     return out
 }
 
@@ -988,7 +988,7 @@ function platformSection(section, f, charts, bucket, chartKey) {
     const platforms = platformsIn(f, bucket)
 
     const body = platforms.length === 0
-        ? note(f.fourWeeks ? 'No platforms took anything in these four weeks.' : 'No platforms were tracked for this week.')
+        ? note(f.month ? 'No platforms took anything this month.' : 'No platforms were tracked for this week.')
         : (bucket === 'online_platform' ? onlineTotal(f) : '')
             + platforms.map(p => platformBlock(section, p, bucket === 'online_platform', f)).join('')
 
@@ -1263,51 +1263,67 @@ function cleaningSection(section, f) {
 function ownSection(section, monthly = false) {
     const written = sectionComments(section)
     return heading(section.title, section.number)
-        + (written.length ? comments(written) : note(monthly ? 'Nothing written for these four weeks.' : 'Nothing written this week.'))
+        + (written.length ? comments(written) : note(monthly ? 'Nothing written this month.' : 'Nothing written this week.'))
 }
 
 // ---------------------------------------------------------------------------
-// The monthly report (his, 13 November 2026)
+// The monthly report: a calendar month (his, 1 December 2026)
 // ---------------------------------------------------------------------------
 //
-// Four weekly reports as they were sent, added up by the app and frozen with
-// a fourWeeks part saying what it was made from. Told apart from a week by
-// that part alone, never by a column read here: a function deployed before the
-// column existed would fail every send asking for it. Money only (his pick):
-// Sales and costs, Profit and loss, Online, Corporate and his own sections.
+// Worked out by the app from the month's own days, the 1st to its last, and
+// frozen with a `month` part. Told apart from a week by that part alone, never
+// by a column read here: a function deployed before the column existed would
+// fail every send asking for it. Money only (his pick): Sales and costs,
+// Profit and loss, Online, Corporate and his own sections. Its overheads are
+// typed once a month and its delivery platforms are one figure typed each for
+// the month (his, 5 December 2026), so its net earnings are after them, the
+// same as a week's.
 
-// "Weeks 44 to 47", by date, so across a year end it is "Weeks 52 to 3".
-export function monthlyWeeksWords(start) {
-    return `Weeks ${weekNumber(start)} to ${weekNumber(addDaysUtc(start, 21))}`
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
+    'September', 'October', 'November', 'December']
+
+// "November 2026", in UTC like every date here. The same words as the app's
+// monthLabel, held equal by a test.
+export function monthWords(start) {
+    const d = new Date(String(start).slice(0, 10) + 'T00:00:00Z')
+    return `${MONTH_NAMES[d.getUTCMonth()]} ${d.getUTCFullYear()}`
 }
 
-function addDaysUtc(iso, days) {
-    const d = new Date(String(iso).slice(0, 10) + 'T00:00:00Z')
-    return new Date(d.getTime() + days * 86400000).toISOString().slice(0, 10)
+// The month's last day: the day before the 1st of the next.
+export function monthEndUtc(start) {
+    const d = new Date(String(start).slice(0, 10) + 'T00:00:00Z')
+    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).toISOString().slice(0, 10)
 }
 
-// Every fixed overhead over the four weeks, the delivery, and what was left.
+// The month's overheads the way a week's are shown (his, 5 December 2026):
+// every line the first time, then only one that changed or is new, with what
+// it was last month. Then the delivery platforms as one line, what they
+// charged for the month against what the online platforms took in it.
 function monthlyProfitLoss(section, f, charts) {
-    const t = f.targets || {}
-    const rows = (f.fourWeeks.overheads || [])
-        .filter(o => num(o.amount) !== 0)
-        .map(o => line({ label: escapeHtml(o.label || 'Overhead'), value: money(o.amount), indent: true }))
-    rows.push(line({ label: 'Fixed overheads', value: money(f.standing), total: true }))
+    const shown = overheadsToShow(of(section, 'overhead'))
+    const rows = shown.lines.map(item => line({
+        label: escapeHtml(item.label || 'Overhead')
+            + (!shown.first && item.carried_from != null ? small(`was ${money(item.carried_from)}`) : '')
+            + (!shown.first && item.carried_from == null ? small('new this month') : ''),
+        value: money(item.amount),
+        indent: true,
+    }))
+    rows.push(line({
+        label: 'Fixed overheads' + (!shown.first && shown.lines.length === 0 ? small('No change from last month') : ''),
+        value: money(f.standing),
+        total: true,
+    }))
 
     const d = deliverySummary(f)
-    const days = statementDays(f)
     const deliveryRow = figures([line({
-        label: 'Third party delivery costs'
-            + (d.rate != null ? small(`of ${money(d.taken)} online sales${salesDays(f) ? `, ${salesDays(f)}` : ''}`) : '')
-            + (days ? small(escapeHtml(days)) : ''),
-        value: d.rate != null ? withShare(d.total, d.rate, costTone(d.rate, t.delivery)) : money(d.total),
+        label: 'Third party delivery costs' + (d.rate != null ? small(`of ${money(d.taken)} online sales`) : ''),
+        value: d.rate != null ? withShare(d.total, d.rate, costTone(d.rate, (f.targets || {}).delivery)) : money(d.total),
         total: true,
     })])
 
     return heading(section.title, section.number)
         + figures(rows)
         + deliveryRow
-        + chart(charts.delivery, '', 'What each platform kept of its sales, week by week.')
         + bigFigure({
             label: 'Net earnings',
             value: money(f.earnings),
@@ -1315,55 +1331,38 @@ function monthlyProfitLoss(section, f, charts) {
             tone: num(f.earnings) < 0 ? RED : GREEN,
         })
         + note('Net earnings is net sales minus food, labour, packaging and cleaning, fixed '
-            + 'overheads and third party delivery costs, over the four weeks.')
+            + 'overheads and third party delivery costs, over the month.')
+        + gapsBox(figureGaps(f, 'month'))
         + chart(charts.earnings, 'Net earnings, week by week.')
         + comments(sectionComments(section))
 }
 
-// Each online platform over the four weeks: what it took and cost, its rating
-// at the end against where it started, its reviews by stars and its refunds.
-// Counts and money only; each week's notes are in its own report.
-function monthlyOnline(section, f, charts) {
-    const platforms = platformsIn(f, 'online_platform')
-    const summary = new Map((f.fourWeeks.online || []).map(o => [o.id, o]))
-    const change = 'font-size:13px;font-weight:400;'
-
-    const blocks = platforms.map(platform => {
-        const s = summary.get(platform.id)
-        const r = s?.rating
-        const moved = r?.from != null && r?.to != null && Math.abs(r.to - r.from) >= 0.005
-        const rows = [
-            line({ inset: 14,
-                label: 'Delivery cost' + (platform.rate != null ? small(`${pct(platform.rate)} of what it took`) : ''),
-                value: money(platform.cost),
-            }),
-            line({ inset: 14,
-                label: 'Overall rating',
-                value: r?.to == null
-                    ? `<span style="color:${MUTED};">not recorded</span>`
-                    : `${num(r.to).toFixed(1)}&nbsp;out&nbsp;of&nbsp;5`
-                        + (moved
-                            ? `<br /><span style="color:${r.to > r.from ? GREEN : RED};${change}">(${r.to > r.from ? 'up' : 'down'} from ${num(r.from).toFixed(1)})</span>`
-                            : ''),
-            }),
-            subHeading(s?.reviews?.count ? `Reviews: ${s.reviews.count}` : 'Reviews: none'),
-            ...Object.entries(s?.reviews?.stars || {})
-                .sort((a, b) => num(b[0]) - num(a[0]))
-                .map(([n, count]) => line({ inset: 14,
-                    label: `<span style="color:${starColour(n)};font-size:16px;">${stars(n)}</span>&nbsp;&times;&nbsp;${count}`,
-                    value: '',
-                })),
-            subHeading(s?.refunds?.count ? `Refunds: ${s.refunds.count}` : 'Refunds: none'),
-            ...(s?.refunds?.count ? [line({ inset: 14, label: 'Refunded', value: negative(s.refunds.money), tone: RED })] : []),
-        ]
-        return platformFrame(platform, rows, noteFor(section, platform.id), pct(netShare(platform.taken, f)))
-    })
-
-    return heading(section.title, section.number)
-        + chart(charts.online, '', 'What each platform took, week by week.')
-        + (blocks.length ? onlineTotal(f) + blocks.join('') : note('No online platforms took anything in these four weeks.'))
-        + comments(sectionComments(section))
+// The month's ratings, reviews and refunds as the items a week's online
+// section holds, so the monthly mail draws them with the week's own platform
+// block, one review or refund a line in its colours (his, 16 November 2026).
+// The same as monthOnlineItems in the app's monthReport.js, which this
+// function cannot import; a test holds the two to the same answer.
+export function monthOnlineItems(online = []) {
+    const items = []
+    for (const o of online || []) {
+        if (o.rating) {
+            items.push({ id: `rating-${o.id}`, kind: 'rating', key: o.id, amount: o.rating.to, carried_from: o.rating.from })
+        }
+        ;(o.reviews?.lines || []).forEach((r, i) => items.push({
+            id: `review-${o.id}-${i}`, kind: 'review', key: o.id, note: r.note, meta: { stars: r.stars, count: r.count },
+        }))
+        ;(o.refunds?.lines || []).forEach((r, i) => items.push({
+            id: `refund-${o.id}-${i}`, kind: 'refund', key: o.id, amount: r.amount, note: r.note, meta: { claim: r.claim },
+        }))
+    }
+    return items
 }
+
+// A monthly report's online section with the month's lines in it.
+const withMonth = (section, f) => ({
+    ...section,
+    items: [...(section?.items || []), ...monthOnlineItems(f?.month?.online)],
+})
 
 // ---------------------------------------------------------------------------
 // Prices and suppliers
@@ -2029,16 +2028,17 @@ export function reportEmail({
     const weekStart = report.week_start
     const place = restaurant?.name || 'The restaurant'
     const correction = correctionSend(report, isTest)
-    const monthly = Boolean(f.fourWeeks)
-    const lastDay = monthly ? addDaysUtc(weekStart, 27) : weekEnd(weekStart)
+    const monthly = Boolean(f.month)
+    const lastDay = monthly ? (f.month.end || monthEndUtc(weekStart)) : weekEnd(weekStart)
 
     // Which restaurant it is comes from the sender name, which is why the
     // subject does not carry it as well.
     const subject = (isTest ? '[Test] ' : correction ? 'Corrected: ' : '')
+        // A month's name says its dates, so they are not added (his, 5
+        // December 2026); a week's number does not.
         + (monthly
-            ? `Monthly Summary Report ${monthlyWeeksWords(weekStart)}`
-            : `Weekly Summary Report Week ${weekNumber(weekStart)}`)
-        + ` (${slashDate(weekStart)} to ${slashDate(lastDay)})`
+            ? `Monthly Summary Report ${monthWords(weekStart)}`
+            : `Weekly Summary Report Week ${weekNumber(weekStart)} (${slashDate(weekStart)} to ${slashDate(lastDay)})`)
 
     let bands = ''
     if (isTest) {
@@ -2069,7 +2069,7 @@ export function reportEmail({
     }
     if (monthly) {
         known.profit_loss = s => monthlyProfitLoss(s, f, charts)
-        known.online_sales = s => monthlyOnline(s, f, charts)
+        known.online_sales = s => platformSection(withMonth(s, f), f, charts, 'online_platform', 'online')
         known.marketing = s => ownSection(s, true)
     }
     const own = s => ownSection(s, monthly)
@@ -2095,7 +2095,7 @@ export function reportEmail({
         </table>
         <div style="margin-top:12px;font-size:13px;line-height:1.55;color:${MUTED};text-align:center;">
             ${monthly
-        ? 'Easier to read there, with each of the four weeks a click away.'
+        ? 'Easier to read there, with each week of the month a click away.'
         : 'Easier to read there. You can put this week beside any other one, follow a figure back to the invoices or the hours behind it, and see every report that has gone out.'}
         </div>`
         : ''
@@ -2110,7 +2110,7 @@ export function reportEmail({
         <div style="font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:#A9C0B2;">${monthly ? 'Monthly' : 'Weekly'} summary report</div>
         <div style="margin-top:5px;font-size:22px;font-weight:700;color:#ffffff;">${escapeHtml(place)}</div>
         <div style="margin-top:4px;font-size:14px;color:#D1D5D3;">${monthly
-        ? `${monthlyWeeksWords(weekStart)}&nbsp;&middot;&nbsp;${fmtDate(weekStart)} to ${fmtDate(lastDay)}`
+        ? `${monthWords(weekStart)}&nbsp;&middot;&nbsp;${fmtDate(weekStart)} to ${fmtDate(lastDay)}`
         : `Week ${weekNumber(weekStart)}&nbsp;&middot;&nbsp;${weekWords(weekStart)}`}</div>
     </td></tr>
 
@@ -2180,10 +2180,10 @@ function plainText({ report, restaurant, sections, figures: f, publisher, appUrl
     const share = (label, amount, rate) =>
         `  ${label}: ${rate == null ? money(amount) : `${pct(rate)} (${money(amount)})`}`
 
-    const monthly = Boolean(f.fourWeeks)
+    const monthly = Boolean(f.month)
     if (monthly) {
         out.push(`${restaurant?.name || 'The restaurant'} monthly summary report`)
-        out.push(`${monthlyWeeksWords(weekStart)} (${slashDate(weekStart)} to ${slashDate(addDaysUtc(weekStart, 27))})`)
+        out.push(`${monthWords(weekStart)} (${slashDate(weekStart)} to ${slashDate(f.month.end || monthEndUtc(weekStart))})`)
     } else {
         out.push(`${restaurant?.name || 'The restaurant'} weekly summary report`)
         out.push(`Week ${weekNumber(weekStart)} (${slashDate(weekStart)} to ${slashDate(weekEnd(weekStart))})`)
@@ -2205,7 +2205,8 @@ function plainText({ report, restaurant, sections, figures: f, publisher, appUrl
         out.push('')
     }
 
-    for (const section of [...sections].sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0))) {
+    for (const listed of [...sections].sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0))) {
+        const section = monthly && listed.key === 'online_sales' ? withMonth(listed, f) : listed
         out.push(section.title.toUpperCase())
 
         if (section.key === 'sales_costs') {
@@ -2219,34 +2220,18 @@ function plainText({ report, restaurant, sections, figures: f, publisher, appUrl
             out.push(...commentLines(section))
             out.push(...whatWasOnText(f.whatWasOn))
         } else if (section.key === 'profit_loss' && monthly) {
-            for (const o of (f.fourWeeks.overheads || []).filter(o => num(o.amount) !== 0)) {
-                out.push(share(o.label || 'Overhead', o.amount, null))
+            const shown = overheadsToShow(of(section, 'overhead'))
+            for (const item of shown.lines) {
+                out.push(share(item.label || 'Overhead', item.amount, null)
+                    + (!shown.first && item.carried_from != null ? `, was ${money(item.carried_from)}` : ''))
             }
             out.push(share('Fixed overheads', f.standing, null))
             const d = deliverySummary(f)
             out.push(share('Third party delivery costs', d.total, d.rate)
-                + (d.rate != null ? ` of ${money(d.taken)} online sales${salesDays(f) ? `, ${salesDays(f)}` : ''}` : ''))
-            if (statementDays(f)) out.push(`    ${statementDays(f)}`)
+                + (d.rate != null ? ` of ${money(d.taken)} online sales` : ''))
             out.push(share('Net earnings', f.earnings, f.earningsPct))
-        } else if (section.key === 'online_sales' && monthly) {
-            const summary = new Map((f.fourWeeks.online || []).map(o => [o.id, o]))
-            const total = platformsIn(f, 'online_platform').reduce((t, p) => t + num(p.taken), 0)
-            out.push(share('Online sales', total, netShare(total, f)))
-            for (const platform of platformsIn(f, 'online_platform')) {
-                const s = summary.get(platform.id)
-                const r = s?.rating
-                out.push(share(platform.name, platform.taken, netShare(platform.taken, f)))
-                out.push(`    Delivery cost: ${money(platform.cost)}${platform.rate != null ? ` (${pct(platform.rate)} of what it took)` : ''}`)
-                out.push('    Overall rating: ' + (r?.to == null ? 'not recorded'
-                    : `${num(r.to).toFixed(1)} out of 5`
-                        + (r.from != null && Math.abs(r.to - r.from) >= 0.005 ? ` (${r.to > r.from ? 'up' : 'down'} from ${num(r.from).toFixed(1)})` : '')))
-                out.push(`    Reviews: ${s?.reviews?.count || 'none'}`)
-                for (const [n, count] of Object.entries(s?.reviews?.stars || {}).sort((a, b) => num(b[0]) - num(a[0]))) {
-                    out.push(`      ${n} star x ${count}`)
-                }
-                out.push(`    Refunds: ${s?.refunds?.count ? `${s.refunds.count}, ${negative(s.refunds.money)}` : 'none'}`)
-                out.push(...commentText(noteFor(section, platform.id), '    ', false))
-            }
+            const gaps = figureGaps(f, 'month')
+            if (gaps.length) out.push('These figures are not finished:', ...gaps.map(g => `  ${g}`))
         } else if (section.key === 'profit_loss') {
             const shown = overheadsToShow(of(section, 'overhead'))
             for (const item of shown.lines) {
@@ -2379,7 +2364,7 @@ function plainText({ report, restaurant, sections, figures: f, publisher, appUrl
     if (appUrl) {
         out.push(`Open it in the Hub: ${reportLink(appUrl, report)}`)
         out.push(monthly
-            ? 'Easier to read there, with each of the four weeks a click away.'
+            ? 'Easier to read there, with each week of the month a click away.'
             : 'Easier to read there, and you can put this week beside any other one.')
     }
     if (publisher) out.push(`Written up by ${publisher}. Replies come straight back to them.`)

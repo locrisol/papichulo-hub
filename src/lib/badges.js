@@ -24,7 +24,7 @@ import { reportableWeeks, statementWeek, mailMissing, WEEKS_LISTED } from '@/lib
 import { reprintDue } from '@/lib/allergenSheet'
 import { personWeek, unanswered, withGuests } from '@/lib/timesheet'
 import { periodOf as payPeriodOf, periodIsOver } from '@/lib/payPeriod'
-import { FIRST_MONTHLY } from '@/lib/fourWeekReport'
+import { FIRST_OWED, monthsListed, isMonthly } from '@/lib/monthReport'
 import { periodOf as stretchOf } from '@/lib/checklists'
 import { graceFor, DEFAULT_RULES } from '@/lib/workRules'
 import { addDays, weekStartOf, stampDay } from '@/lib/dates'
@@ -174,15 +174,29 @@ export function permitsWaiting(permits, rules, today) {
 // published ones whose mail never went (Not sent on the list, mailMissing).
 // A restaurant that has never sent one is not owed any: it does not use them.
 //
-// A monthly report (weeks 4, his, 13 November 2026) is a job of its own: one
-// waiting to be sent, reopened, or sent with no mail counts once. Only from
-// the first real block, 1 November 2026, so an October report made to try it
-// on never lights the badge. It shares its first week's Sunday, so the
-// weekly rule only ever sees weekly rows.
+// A monthly report (weeks 4) is a job of its own: a calendar month (his, 1
+// December 2026) owed from the 1st after it, until it is sent: not started,
+// a draft, reopened, or sent with no mail, counted once. From November 2026,
+// so October, made to try it on, never lights the badge. A week and a month
+// can share a date (1 November 2026), so the weekly rule only ever sees
+// weekly rows.
 export function reportsOwed(reports, today) {
-    const monthly = (reports || []).filter(r => r.weeks === 4 && r.week_start >= FIRST_MONTHLY)
-        .filter(r => r.status === 'draft' || mailMissing(r)).length
-    return weeklyOwed((reports || []).filter(r => (r.weeks ?? 1) === 1), today) + monthly
+    const all = reports || []
+    const weekly = all.filter(r => (r.weeks ?? 1) === 1)
+    return weeklyOwed(weekly, today) + monthlyOwed(all, weekly, today)
+}
+
+// The months the Reports list shows from November 2026 that are not sent. A
+// restaurant that has never sent a weekly report is owed none, the same as it
+// is owed no weeks.
+function monthlyOwed(all, weekly, today) {
+    if (!weekly.some(r => r.send_count > 0)) return 0
+    return monthsListed(reportableWeeks(WEEKS_LISTED, today), today)
+        .filter(start => start >= FIRST_OWED)
+        .filter(start => {
+            const report = all.find(r => isMonthly(r) && r.week_start === start)
+            return !report || report.status === 'draft' || mailMissing(report)
+        }).length
 }
 
 function weeklyOwed(reports, today) {
