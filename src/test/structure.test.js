@@ -49,6 +49,7 @@ describe('the shared helpers are declared in one place', () => {
         num: 'lib/format.js',
         fmtMoney: 'lib/format.js',
         fmtQty: 'lib/format.js',
+        fmtAmount: 'lib/format.js',
         fmtPct: 'lib/format.js',
         namesList: 'lib/format.js',
         toISODate: 'lib/dates.js',
