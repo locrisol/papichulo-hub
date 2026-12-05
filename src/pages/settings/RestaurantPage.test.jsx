@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { screen, waitFor, cleanup } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { mockSupabase, renderWithRouter } from '@/test/helpers'
 
@@ -186,6 +186,75 @@ describe('the allergen sheet', () => {
         answers(() => ({ ...restaurant }))
         renderWithRouter(<RestaurantPage />)
         expect(screen.getByText(/Any change to the sheet makes a new one due straight away\./)).toBeInTheDocument()
+    })
+})
+
+// The card under Opening hours, a summary of the Special days dialog.
+describe('the Special days card', () => {
+    const WEEK = { open: '09:00', close: '21:00' }
+    const HOURS = { 0: WEEK, 1: WEEK, 2: WEEK, 3: WEEK, 4: WEEK, 5: WEEK, 6: WEEK, bh: { open: '10:00', close: '21:00' } }
+
+    // The days from today on that have a row, whatever else is asked for. A
+    // failed read when asked for one.
+    function withDays(rows, failed = null) {
+        db.from.mockImplementation(table => {
+            const chain = {}
+            const steps = ['select', 'insert', 'update', 'upsert', 'delete', 'eq', 'order', 'gte', 'lte', 'in']
+            for (const step of steps) chain[step] = vi.fn(() => chain)
+            chain.single = vi.fn(() => Promise.resolve({ data: { ...restaurant }, error: null }))
+            chain.maybeSingle = vi.fn(() => Promise.resolve({ data: null, error: null }))
+            const answer = table === 'day_notes'
+                ? (failed ? { data: null, error: failed } : { data: rows, error: null })
+                : { data: [], error: null }
+            chain.then = (res, rej) => Promise.resolve(answer).then(res, rej)
+            return chain
+        })
+    }
+
+    it('says so when the days could not be read, rather than Loading for good', async () => {
+        withDays([], { message: 'offline' })
+        renderWithRouter(<RestaurantPage />)
+        expect(await screen.findByText('The special days could not be read. Open them to try again.')).toBeInTheDocument()
+    })
+
+    beforeEach(() => {
+        // Only the date, so waiting for the page still works. 1 December 2026.
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date(2026, 11, 1, 10, 0))
+        restaurant = { ...EMPTY, opening_hours: HOURS }
+    })
+
+    afterEach(() => {
+        cleanup()
+        vi.useRealTimers()
+    })
+
+    it('says what goes there when nothing is set, and which holidays open on the bank holiday hours', async () => {
+        withDays([])
+        renderWithRouter(<RestaurantPage />)
+
+        expect(await screen.findByText(/Nothing set\. This is where Christmas/)).toBeInTheDocument()
+        expect(screen.getByText(/Christmas Day, St Stephen's Day and New Year's Day open on bank holiday hours, 10:00 to 21:00\./)).toBeInTheDocument()
+    })
+
+    it('lists the days that are set', async () => {
+        withDays([{
+            id: 'n1', note_date: '2026-12-25', is_closed: true, opens_at: null, closes_at: null,
+            is_bank_holiday: false, note: null, message: null, extras: null,
+        }])
+        renderWithRouter(<RestaurantPage />)
+
+        expect(await screen.findByText(/Fri 25 Dec closed\./)).toBeInTheDocument()
+        expect(screen.getByText(/St Stephen's Day and New Year's Day open on bank holiday hours/)).toBeInTheDocument()
+    })
+
+    it('opens the dialog from its button', async () => {
+        withDays([])
+        const me = userEvent.setup()
+        renderWithRouter(<RestaurantPage />)
+
+        await me.click(await screen.findByRole('button', { name: 'Set special days' }))
+        expect(await screen.findByRole('dialog', { name: 'Special days' })).toBeInTheDocument()
     })
 })
 
