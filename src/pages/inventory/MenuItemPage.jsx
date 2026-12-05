@@ -18,10 +18,13 @@ import {
 import { useConfirm } from '@/context/confirm'
 import Modal from '@/components/ui/Modal'
 import AddOptions from '@/components/inventory/AddOptions'
+import OtherDishes from '@/components/inventory/OtherDishes'
+import { useSaveOnce } from '@/components/ui/useSaveOnce'
 import ProductSelect from '@/components/ui/ProductSelect'
 import QuantityInUnit from '@/components/ui/QuantityInUnit'
 import { numberField } from '@/lib/numberInput'
-import { fmtMoney, fmtPct, namesList } from '@/lib/format'
+import { fmtMoney, fmtPct, fmtAmount, namesList } from '@/lib/format'
+import { otherUses, dishMove, sameQuantity } from '@/lib/sameAmount'
 import BackButton from '@/components/ui/BackButton'
 import ErrorBanner from '@/components/ui/ErrorBanner'
 import Notice from '@/components/ui/Notice'
@@ -133,11 +136,16 @@ export default function MenuItemPage() {
   const [componentForm, setComponentForm] = useState(emptyComponentForm())
   const [componentErrors, setComponentErrors] = useState({})
 
+  // The rows of other dishes ticked in the Other dishes bar, by component id,
+  // and what was left alone by the last save that put an amount on several
+  // dishes. A save with nothing ticked is today's save and none of this is read.
+  const [ticked, setTicked] = useState(() => new Set())
+  const [leftAlone, setLeftAlone] = useState('')
+  // One save at a time. A second tap while a save of several dishes was still
+  // on its way would write it all again.
+  const [saving, once] = useSaveOnce()
+
   const productSelectRef = useRef(null)
-
-  
-
-  
 
   useEffect(() => {
     // Auto-focus the product dropdown after the form clears (post-add)
@@ -295,6 +303,13 @@ export default function MenuItemPage() {
 
   function handleComponentChange(field, value) {
     setComponentForm({ ...componentForm, [field]: value })
+    // Switching to No specific quantity or to another product hides Other
+    // dishes, and its ticks go with it. Kept, they came back unseen when the
+    // tick was taken off again, with the button already saying Save on 3
+    // dishes and the section closed.
+    if ((field === 'no_quantity' && value) || (field === 'product_id' && value !== componentForm.product_id)) {
+      setTicked(new Set())
+    }
   }
 
   function validateComponent() {
@@ -310,9 +325,14 @@ export default function MenuItemPage() {
     return e
   }
 
-  async function handleComponentSave(e) {
+  function handleComponentSave(e) {
     e.preventDefault()
+    return once(saveComponent)
+  }
+
+  async function saveComponent() {
     setFormProblem('')
+    setLeftAlone('')
     const v = validateComponent()
     if (Object.keys(v).length) { setComponentErrors(v); return }
     setComponentErrors({})
@@ -335,8 +355,50 @@ export default function MenuItemPage() {
         .update(payload)
         .eq('id', editingComponent.id)
 
-      if (err) handleSupabaseError(err)
-      else { fetchComponents(); resetComponentForm() }
+      if (err) { handleSupabaseError(err); return }
+
+      // Nothing ticked is this dish only, exactly as it always was.
+      if (changing.length === 0) { fetchComponents(); resetComponentForm(); return }
+
+      // This dish is saved from here on, so the dialog shows it at its new
+      // amount if it stays open, rather than the one it was opened with.
+      setEditingComponent({ ...editingComponent, ...payload })
+
+      // The ticked rows in one statement, so all of them change or none do.
+      // The product and the measured guards are there for a row that somebody
+      // switched since this page was read: it is skipped rather than written.
+      const { data, error: others } = await supabase
+        .from('menu_item_components')
+        .update({ quantity: payload.quantity })
+        .in('id', changing.map(r => r.id))
+        .eq('product_id', payload.product_id)
+        .eq('no_quantity', false)
+        .select('id')
+
+      if (others) {
+        // This dish is saved and the rest are not. The dialog stays open with
+        // the ticks kept, and saving again is harmless: it writes the same
+        // amount to the same rows.
+        fetchComponents()
+        const n = dishesChanging
+        setFormProblem(
+          `Saved on ${item.name}. The other ${n} ${n === 1 ? 'dish still has its old amount' : 'dishes still have their old amounts'}. `
+          + `${friendlyError(others)} Press Save again to put ${amount} on ${n === 1 ? 'it' : 'them'}.`,
+        )
+        return
+      }
+
+      const written = new Set((data || []).map(r => r.id))
+      const missed = changing.filter(r => !written.has(r.id))
+      await refreshEveryComponent(written)
+      if (missed.length === 0) { resetComponentForm(); return }
+
+      // Some rows were switched by somebody else since the page was read. The
+      // dialog stays open to say which, beside the button just pressed: closed,
+      // the message was at the top of the page, off the screen on a phone.
+      const names = [...new Set(missed.map(r => r.dishName))]
+      setTicked(new Set())
+      setLeftAlone(`Saved, apart from ${namesList(names)}. ${names.length === 1 ? 'It was' : 'They were'} changed after this page was opened, so ${names.length === 1 ? 'it was' : 'they were'} left alone.`)
     } else {
       const { error: err } = await supabase
         .from('menu_item_components')
@@ -376,6 +438,16 @@ export default function MenuItemPage() {
     }
   }
 
+  // Every component again, quietly: the page behind the dialog keeps what it
+  // shows. fetchAll would blank it. If the read fails, what was just written is
+  // put into the list by hand so the next dialog does not offer the old amounts.
+  async function refreshEveryComponent(written) {
+    fetchComponents()
+    const { data } = await everyRow(() => supabase.from('menu_item_components').select('*').order('id'))
+    if (data) setAllComponents(data)
+    else setAllComponents(was => was.map(c => (written.has(c.id) ? { ...c, quantity: parseFloat(componentForm.quantity) } : c)))
+  }
+
   async function fetchComponents() {
     const { data } = await supabase
       .from('menu_item_components')
@@ -386,6 +458,8 @@ export default function MenuItemPage() {
 
   function resetComponentForm() {
     setFormProblem('')
+    setLeftAlone('')
+    setTicked(new Set())
     setComponentForm(emptyComponentForm())
     setEditingComponent(null)
     setShowComponentForm(false)
@@ -404,6 +478,9 @@ export default function MenuItemPage() {
     setEditingComponent(component)
     setShowComponentForm(true)
     setComponentErrors({})
+    setFormProblem('')
+    setTicked(new Set())
+    setLeftAlone('')
   }
 
   async function removeComponent(component) {
@@ -417,7 +494,7 @@ export default function MenuItemPage() {
           label: 'Quantity',
           value: component.no_quantity
             ? 'Used, not measured'
-            : `${component.quantity} ${ingredient?.unit || ''}`.trim(),
+            : fmtAmount(component.quantity, ingredient?.unit),
         },
       ],
       confirmLabel: 'Remove component',
@@ -603,6 +680,39 @@ export default function MenuItemPage() {
 
   function getIngredientUnitCost(product) {
     return costInside(product, products, recipeLines, prices)
+  }
+
+  // Other dishes with the same product, for the Edit dialog. Only while the
+  // row is still the same product and has a measure: switch it to another
+  // product, or to No specific quantity, and there is nothing to put on the
+  // others, so the bar goes and the button goes back to Save changes.
+  const typed = parseFloat(componentForm.quantity)
+  const quantityOk = Number.isFinite(typed) && typed > 0
+  const offering = Boolean(editingComponent) && !componentForm.no_quantity
+    && componentForm.product_id === editingComponent.product_id
+  const uses = offering
+    ? otherUses({
+      productId: editingComponent.product_id, dishId: id, menuItems: allMenuItems, categories,
+      components: allComponents, products, recipeLines,
+    })
+    : null
+  const showOthers = Boolean(uses) && uses.rows.length > 0
+  const unit = offering ? getProduct(editingComponent.product_id)?.unit : null
+  const amount = quantityOk ? fmtAmount(typed, unit) : ''
+  // What a save would write on other dishes: ticked, and different. A row
+  // already at the amount is never in it.
+  const changing = showOthers && quantityOk
+    ? uses.rows.filter(r => ticked.has(r.id) && !sameQuantity(r.quantity, typed))
+    : []
+  const dishesChanging = new Set(changing.map(r => r.dishId)).size
+
+  function moveOf(dishId) {
+    return dishMove({
+      dish: allMenuItems.find(d => d.id === dishId),
+      components: allComponents.filter(c => c.menu_item_id === dishId),
+      changes: Object.fromEntries(changing.filter(r => r.dishId === dishId).map(r => [r.id, typed])),
+      products, recipeLines, prices,
+    })
   }
 
   if (loading) return <div className="text-sm text-muted">Loading menu item...</div>
@@ -809,7 +919,8 @@ export default function MenuItemPage() {
               onChange={handleComponentChange}
               onSubmit={handleComponentSave}
               onCancel={resetComponentForm}
-              submitLabel="Add component"
+              submitLabel={saving ? 'Saving...' : 'Add component'}
+              saving={saving}
               errors={componentErrors}
               availableProducts={availableProducts}
               productSelectRef={productSelectRef}
@@ -1034,23 +1145,51 @@ export default function MenuItemPage() {
       {editingComponent && (
         <Modal
           title={`Edit ${products.find(p => p.id === editingComponent.product_id)?.name || 'this component'}`}
-          onClose={resetComponentForm}
+          // Not while a save of several dishes is going: shut, it still wrote,
+          // and its message turned up on the next row opened.
+          onClose={saving ? () => {} : resetComponentForm}
           width="max-w-2xl"
         >
           <div className="px-6 py-4">
             <ComponentForm
               problem={formProblem}
+              warning={leftAlone}
               formData={componentForm}
               onChange={handleComponentChange}
               onSubmit={handleComponentSave}
               onCancel={resetComponentForm}
-              submitLabel="Save changes"
+              submitLabel={saving ? 'Saving...'
+                : changing.length > 0 ? `Save on ${dishesChanging + 1} dishes` : 'Save changes'}
+              saving={saving}
               errors={componentErrors}
               availableProducts={availableProducts}
               productSelectRef={null}
               existingGroups={existingGroups}
               editing
-            />
+            >
+              {showOthers && (
+                <OtherDishes
+                  unit={unit}
+                  quantity={quantityOk ? typed : null}
+                  thisDish={{
+                    name: item.name,
+                    quantity: editingComponent.no_quantity ? null : editingComponent.quantity,
+                    move: quantityOk
+                      ? dishMove({
+                        dish: item, components, changes: { [editingComponent.id]: typed },
+                        products, recipeLines, prices,
+                      })
+                      : null,
+                  }}
+                  uses={uses}
+                  ticked={ticked}
+                  onTick={setTicked}
+                  saving={saving}
+                  moveOf={moveOf}
+                  restaurantName={activeRestaurant?.name || 'this restaurant'}
+                />
+              )}
+            </ComponentForm>
           </div>
         </Modal>
       )}
@@ -1072,9 +1211,9 @@ export default function MenuItemPage() {
 }
 
 function ComponentForm({
-  problem,
+  problem, warning = '',
   formData, onChange, onSubmit, onCancel, submitLabel, errors, availableProducts,
-  productSelectRef, existingGroups, editing,
+  productSelectRef, existingGroups, editing, saving = false, children,
 }) {
   const product = availableProducts.find(p => p.id === formData.product_id)
   const unit = product?.unit || 'unit'
@@ -1201,6 +1340,10 @@ function ComponentForm({
         />
       </div>
 
+      {/* Whatever the dialog is asked to carry under the notes, which is the
+          Other dishes bar on an edit. */}
+      {children}
+
       {/* Beside the button that caused it. A message written at the top of
           the page is off the screen when you press Save at the foot of a form
           on a phone, and inside a dialog it is behind the dialog, where it is
@@ -1208,17 +1351,20 @@ function ComponentForm({
       {problem && (
         <ErrorBanner className="mb-3">{problem}</ErrorBanner>
       )}
+      <Notice tone="warn" className="mb-3">{warning}</Notice>
 
       <div className="flex flex-wrap justify-end gap-3">
         <button
           type="button"
           onClick={onCancel}
+          disabled={saving}
           className={secondaryButton}
         >
           {editing ? 'Cancel' : 'Done'}
         </button>
         <button
           type="submit"
+          disabled={saving}
           className={primaryButton()}
         >
           {submitLabel}
@@ -1313,7 +1459,7 @@ export function ComponentTable({
                 )}
                 {c.no_quantity
                   ? <span className="italic">Used, not measured</span>
-                  : `${parseFloat(c.quantity)} ${product?.unit || ''}`}
+                  : fmtAmount(c.quantity, product?.unit)}
                 {unitCost !== null
                   ? ` at ${fmtMoney(unitCost)} / ${product?.unit}`
                   : <span className="text-amber-700"> · no cost available</span>}
@@ -1362,7 +1508,7 @@ export function ComponentTable({
                       <td className="px-4 py-3 text-gray-700">
                         {c.no_quantity
                           ? <span className="text-muted italic">Used, not measured</span>
-                          : `${parseFloat(c.quantity)} ${product?.unit || ''}`}
+                          : fmtAmount(c.quantity, product?.unit)}
                       </td>
                       <td className="px-4 py-3 text-muted text-right tabular-nums">
                         {unitCost !== null ? `${fmtMoney(unitCost)} / ${product?.unit}` : <span className="text-amber-700 text-xs">No cost available</span>}
