@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, fireEvent } from '@testing-library/react'
 import ReportProfitLoss from '@/components/reports/ReportProfitLoss'
 
 // Each delivery platform's line on the report page. His words, 27 September:
@@ -94,5 +94,81 @@ describe('the fixed overheads on the report page', () => {
         })
         expect(screen.getByText('No change from last week')).toBeInTheDocument()
         expect(screen.getByText('1 line the same as last week')).toBeInTheDocument()
+    })
+})
+
+// The monthly report: overheads typed once a month and folded the way a
+// week's are, and each delivery platform one figure typed for the month (his,
+// 1 and 5 December 2026).
+describe('the profit and loss of a month', () => {
+    const item = (id, label, amount, carried) => ({ id, kind: 'overhead', label, amount, carried_from: carried })
+    const deliveroo = { id: 'p1', name: 'Deliveroo', sort_order: 0 }
+    const justEat = { id: 'p2', name: 'Just Eat', sort_order: 1 }
+
+    it('shows only what changed, folds the rest, and says it of the month', () => {
+        draw({
+            rows: [],
+            month: 'November',
+            section: { items: [item('o1', 'Rent', 3750, 3750), item('o2', 'Kiosk cost', 2221.31, 1752.92)] },
+            figures: { net: 60000, deliveryTotal: 0, standing: 5971.31, earnings: 10000, earningsPct: 16.67 },
+        })
+        expect(screen.getByText('Changed this month, was €1,752.92. The report will say so.')).toBeInTheDocument()
+        expect(screen.getByText('1 line the same as last month')).toBeInTheDocument()
+        expect(screen.queryByText(/before delivery platform costs/)).toBeNull()
+        expect(screen.getByText(/16\.67% of net sales/)).toBeInTheDocument()
+    })
+
+    it('has a box for each platform, the share it kept, and the delivery in what is left', () => {
+        draw({
+            month: 'November',
+            canEdit: true,
+            rows: [
+                { platform: deliveroo, amount: 1200, taken: 4000, rate: 30, typed: true },
+                { platform: justEat, amount: null, taken: 2000, rate: null, typed: false },
+            ],
+            section: { items: [item('o1', 'Rent', 3750, 3750)] },
+            figures: { net: 60000, deliveryTotal: 1200, standing: 3750, earnings: 10000, earningsPct: 16.67 },
+        })
+        expect(screen.getByRole('textbox', { name: 'What Deliveroo charged for November' })).toHaveValue('1200')
+        expect(screen.getByText('30.00%')).toBeInTheDocument()
+        expect(screen.getByText('€4,000.00 taken')).toBeInTheDocument()
+        expect(screen.getByText('Type what it charged for November. 0 if nothing.')).toBeInTheDocument()
+        expect(screen.getByText(/Type what each platform charged for November/)).toBeInTheDocument()
+        expect(screen.queryByText(/statement covers/)).toBeNull()
+        expect(screen.getByText('Less third party delivery').closest('[class*="border-b"]')).toHaveTextContent('€1,200.00')
+    })
+
+    it('saves a nought typed for a platform never typed', async () => {
+        const onSave = vi.fn()
+        draw({
+            month: 'November',
+            canEdit: true,
+            onSaveDelivery: onSave,
+            rows: [{ platform: justEat, amount: null, taken: 2000, rate: null, typed: false }],
+            section: { items: [] },
+            figures: { net: 60000, deliveryTotal: 0, standing: 0 },
+        })
+        const box = screen.getByRole('textbox', { name: 'What Just Eat charged for November' })
+        fireEvent.change(box, { target: { value: '0' } })
+        fireEvent.blur(box)
+        await vi.waitFor(() => expect(onSave).toHaveBeenCalledWith(justEat, 0))
+    })
+
+    // A month's lines start untyped, and nought is an answer: it used to look
+    // like no change and never save, so the month stayed held for it.
+    it('saves a nought typed into a line never typed', async () => {
+        const onSave = vi.fn()
+        draw({
+            rows: [],
+            month: 'November',
+            canEdit: true,
+            onSaveOverhead: onSave,
+            section: { items: [item('o9', 'Royalty', null, null)] },
+            figures: { net: 60000, deliveryTotal: 0, standing: 0 },
+        })
+        const box = screen.getByRole('textbox', { name: 'Royalty' })
+        fireEvent.change(box, { target: { value: '0' } })
+        fireEvent.blur(box)
+        await vi.waitFor(() => expect(onSave).toHaveBeenCalledWith('o9', 0))
     })
 })

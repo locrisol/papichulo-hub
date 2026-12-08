@@ -39,6 +39,26 @@ export function fmtQty(n) {
   const rounded = parseFloat(Number(n).toFixed(3))
   return rounded.toLocaleString('en-IE', { maximumFractionDigits: 3 })
 }
+// An amount of a product the way a kitchen says it: KG as grams and Litre as
+// ml, anything else in its own unit. e.g. (0.075, 'KG') → "75 g",
+// (0.25, 'Litre') → "250 ml", (3, 'Units') → "3 Units", nothing → "—"
+//
+// What is stored is always in the product's own unit, so 0.075 KG is what the
+// database holds for 75 g. The dish's ingredient list, the remove question and
+// Other dishes all show amounts this way, because a column of
+// "0.075 KG, 0.06 KG, 0.09 KG" is harder to compare than 75 g, 60 g and 90 g.
+// Grams and ml are rounded through fmtQty, so 0.07 KG comes out at 70 g and not
+// 70.00000000000001. Any other unit keeps all four places the column stores,
+// so a sixteenth of a unit still reads 0.0625 and not 0.063.
+export function fmtAmount(quantity, unit) {
+  if (quantity == null || quantity === '' || isNaN(quantity)) return '—'
+  const n = Number(quantity)
+  if (unit === 'KG') return `${fmtQty(n * 1000)} g`
+  if (unit === 'Litre') return `${fmtQty(n * 1000)} ml`
+  const shown = parseFloat(n.toFixed(4)).toLocaleString('en-IE', { maximumFractionDigits: 4 })
+  return `${shown} ${unit || ''}`.trim()
+}
+
 // A percentage. e.g. 28.4 → "28.4%", null → "—"
 //
 // Fourteen places were doing this by hand and they did not agree. Two precisions,

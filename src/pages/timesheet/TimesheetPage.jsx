@@ -6,7 +6,7 @@ import { useRestaurant } from '@/context/restaurant'
 import { useRecountBadges } from '@/context/badges'
 import { friendlyError } from '@/lib/errors'
 import { can, RESTAURANT_CONFIG } from '@/lib/access'
-import { weekStartOf, weekDates, addDays, shortDate, fullDate, toISODate, lastWeekStart } from '@/lib/dates'
+import { weekStartOf, weekDates, addDays, shortDate, fullDate, toISODate, lastWeekStart, weekFromLink } from '@/lib/dates'
 import { periodOf } from '@/lib/payPeriod'
 import { fmtMoney } from '@/lib/format'
 import { settleTime, noLength } from '@/lib/clock'
@@ -92,8 +92,9 @@ export default function TimesheetPage() {
     // finished and the till's report exists for it, so opening on the week that
     // is still running means stepping back every single time. The roster is the
     // other way round and opens on this week, because a roster is written
-    // forwards. Same button, opposite jobs.
-    const [weekStart, setWeekStart] = useState(lastWeekStart)
+    // forwards. Same button, opposite jobs. A link can ask for another week
+    // (?week=), the way the Reports list sends a manager to the one it needs.
+    const [weekStart, setWeekStart] = useState(() => weekFromLink(new URLSearchParams(window.location.search).get('week')) || lastWeekStart())
     const [pickerDate, setPickerDate] = useState(weekStart)
     const [view, setView] = useState('week')
     const [openDay, setOpenDay] = useState(weekStart)

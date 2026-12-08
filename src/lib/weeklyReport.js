@@ -129,7 +129,12 @@ export function sectionKey(title, taken = []) {
 // purpose: labour is a cost on this report, and a week missing a shift reports
 // a wage bill that is wrong without looking wrong.
 export function weekReadiness(weekStart, days, tenders, unanswered = []) {
-    const dates = weekDates(weekStart)
+    return daysReadiness(weekDates(weekStart), days, tenders, unanswered)
+}
+
+// The same, over any run of dates: a week's seven, or a calendar month's for
+// the monthly report (monthReadiness).
+export function daysReadiness(dates, days, tenders, unanswered = []) {
     const byDate = new Map((days || []).map(d => [d.sale_date, d]))
     const shown = tendersToShow(tenders, (days || []).map(d => d.tender_sales))
 
@@ -256,10 +261,10 @@ export function reportFigures({ days = [], spend = [], labour = [], overheads = 
 // Every share the report gives, worked out from the totals.
 //
 // Percentages are against net sales, matching the cost dashboard; a few carry
-// a share of gross too. The monthly report (fourWeekReport.js) adds up four
-// weeks and works its shares out here as well, from the sums: an average of
-// four weekly shares is a different and wrong number (October 2026: food
-// 33.23% of the four weeks' net, against 33.55% for the average).
+// a share of gross too. The monthly report (monthReport.js) works its shares
+// out here as well, from the month's totals: an average of weekly shares is a
+// different and wrong number (October 2026: food 33.23% of four weeks' net,
+// against 33.55% for the average of the four).
 export function sharesFrom(t) {
     const share = amount => (num(t.net) > 0 ? (num(amount) / num(t.net)) * 100 : null)
     const shareGross = amount => (num(t.gross) > 0 ? (num(amount) / num(t.gross)) * 100 : null)
@@ -291,13 +296,14 @@ function onPaper(spend, cats) {
 // on yet, and it will quietly report a profit twice what it should be.
 //
 // Sentences rather than a flag, because "these figures are wrong" helps nobody
-// who cannot see which ones.
-export function figureGaps(figures) {
+// who cannot see which ones. `span` is 'week', or 'month' for the monthly
+// report. The mail has its own copy (email.js), held equal by a test.
+export function figureGaps(figures, span = 'week') {
     const out = []
     const days = figures.tradingDays
 
     if (figures.labourDays === 0) {
-        out.push('No hours have been entered for this week, so labour is counted as zero '
+        out.push(`No hours have been entered for this ${span}, so labour is counted as zero `
             + 'and net earnings are far higher than they really are.')
     } else if (days > 0 && figures.labourDays < days) {
         out.push(`Hours are entered for ${figures.labourDays} of the ${days} days traded, `
@@ -305,11 +311,11 @@ export function figureGaps(figures) {
     }
 
     if (figures.foodEntries === 0) {
-        out.push('No food invoices are dated in this week.')
+        out.push(`No food invoices are dated in this ${span}.`)
     }
 
     if (figures.packagingEntries === 0) {
-        out.push('No packaging or cleaning invoices are dated in this week.')
+        out.push(`No packaging or cleaning invoices are dated in this ${span}.`)
     }
 
     return out

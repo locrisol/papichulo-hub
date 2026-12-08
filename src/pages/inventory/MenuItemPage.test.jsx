@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, within, fireEvent, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { makeQuery, renderWithRouter, tableOf, COST_VIEWS, costRowsOf } from '@/test/helpers'
@@ -20,7 +20,9 @@ vi.mock('@/lib/supabase', async importOriginal => ({
 vi.mock('@/context/restaurant', () => ({
     useRestaurant: () => ({ activeRestaurant: restaurant }),
 }))
-vi.mock('@/context/confirm', () => ({ useConfirm: () => vi.fn(() => Promise.resolve(true)) }))
+// One fn for every render, so a test can read what the page asked.
+const confirmMock = vi.fn(() => Promise.resolve(true))
+vi.mock('@/context/confirm', () => ({ useConfirm: () => confirmMock }))
 
 const { default: MenuItemPage, ComponentTable } = await import('./MenuItemPage')
 
@@ -450,5 +452,343 @@ describe('the component form', () => {
         const done = screen.getByRole('button', { name: 'Done' })
         const add = screen.getByRole('button', { name: 'Add component' })
         expect(done.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    })
+})
+
+// ---- the same amount on other dishes ----
+//
+// Black Beans is on five dishes at three amounts, one more dish measures
+// nothing, and two are off the menu. Writes are recorded and applied to the
+// rows, so the page reads what was written when it reads again.
+
+describe('the same amount on other dishes', () => {
+    const MENU = [
+        { id: 'm1', name: 'Beef Burrito', category_id: 'c1', selling_price: 10, vat_rate: 0, is_active: true, sort_order: 0 },
+        { id: 'm2', name: 'Chicken Burrito', category_id: 'c1', selling_price: 10, vat_rate: 0, is_active: true, sort_order: 1 },
+        { id: 'm3', name: 'Bean Burrito', category_id: 'c1', selling_price: 10, vat_rate: 0, is_active: true, sort_order: 2 },
+        { id: 'm4', name: 'Nachos', category_id: 'c2', selling_price: 8, vat_rate: 0, is_active: true, sort_order: 0 },
+        { id: 'm5', name: 'Soup', category_id: 'c3', selling_price: 6, vat_rate: 0, is_active: true, sort_order: 0 },
+        { id: 'm6', name: 'Taco', category_id: 'c2', selling_price: 8, vat_rate: 0, is_active: true, sort_order: 1 },
+        { id: 'm7', name: 'Old Wrap', category_id: 'c1', selling_price: 8, vat_rate: 0, is_active: false, sort_order: 3 },
+    ]
+    const ROWS = () => [
+        { id: 'k1', menu_item_id: 'm1', product_id: 'beans', quantity: 0.06, no_quantity: false },
+        { id: 'k1r', menu_item_id: 'm1', product_id: 'rice', quantity: 0.2, no_quantity: false },
+        { id: 'k2', menu_item_id: 'm2', product_id: 'beans', quantity: 0.05, no_quantity: false },
+        { id: 'k3', menu_item_id: 'm3', product_id: 'beans', quantity: 0.09, no_quantity: false },
+        { id: 'k4', menu_item_id: 'm4', product_id: 'beans', quantity: null, no_quantity: true },
+        { id: 'k5', menu_item_id: 'm5', product_id: 'beans', quantity: 0.03, no_quantity: false },
+        { id: 'k6', menu_item_id: 'm6', product_id: 'beans', quantity: 0.04, no_quantity: false },
+        { id: 'k7', menu_item_id: 'm7', product_id: 'beans', quantity: 0.02, no_quantity: false },
+    ]
+    const BEANS_TABLES = {
+        menu_items: MENU,
+        menu_categories: [
+            { id: 'c1', name: 'Burritos', sort_order: 0, is_active: true, on_allergen_sheet: true },
+            { id: 'c2', name: 'Sides', sort_order: 1, is_active: true, on_allergen_sheet: true },
+            { id: 'c3', name: 'Old Specials', sort_order: 2, is_active: false, on_allergen_sheet: true },
+        ],
+        products: [
+            { id: 'beans', name: 'Black Beans', section: 'Dry', unit: 'KG', is_mix: false, is_active: true },
+            { id: 'rice', name: 'Rice', section: 'Dry', unit: 'KG', is_mix: false, is_active: true },
+        ],
+        mix_recipes: [],
+        product_allergens: [answered('beans'), answered('rice')],
+        product_supplier_prices: [
+            { id: 'p1', product_id: 'beans', restaurant_id: 'r1', is_preferred: true, price_per_unit: '10.00' },
+            { id: 'p2', product_id: 'rice', restaurant_id: 'r1', is_preferred: true, price_per_unit: '2.00' },
+        ],
+    }
+
+    let writes
+    let held
+    let failing
+    function useWritable({ failOthers = false, short = 0, hold = null } = {}) {
+        const rows = ROWS()
+        writes = []
+        held = hold
+        failing = failOthers
+        const tables = { ...BEANS_TABLES }
+        db = {
+            from: vi.fn(table => {
+                if (table !== 'menu_item_components') {
+                    return tableOf((COST_VIEWS.includes(table) ? costRowsOf(tables.product_supplier_prices) : tables[table]) || [])
+                }
+                const reader = tableOf(rows.map(r => ({ ...r })))
+                reader.update = vi.fn(values => {
+                    const w = { values, filters: [] }
+                    writes.push(w)
+                    const chain = makeQuery()
+                    chain.eq = vi.fn((c, v) => { w.filters.push(['eq', c, v]); return chain })
+                    chain.in = vi.fn((c, v) => { w.filters.push(['in', c, v]); return chain })
+                    chain.select = vi.fn(() => chain)
+                    chain.then = async resolve => {
+                        const several = w.filters.some(f => f[0] === 'in')
+                        if (!several && held) await held
+                        if (several && failing) return resolve({ data: null, error: { message: 'Failed to fetch' } })
+                        const hit = rows.filter(r => w.filters.every(([kind, c, v]) => (kind === 'eq' ? r[c] === v : v.includes(r[c]))))
+                        const kept = several ? hit.slice(0, hit.length - short) : hit
+                        for (const r of kept) Object.assign(r, values)
+                        return resolve({ data: kept.map(r => ({ id: r.id })), error: null })
+                    }
+                    return chain
+                })
+                return reader
+            }),
+        }
+    }
+
+    async function openBeans(me) {
+        showPage()
+        // The first Edit on the page is the Black Beans row.
+        await me.click((await screen.findAllByRole('button', { name: 'Edit' }))[0])
+        const dialog = await screen.findByRole('dialog', { name: 'Edit Black Beans' })
+        return dialog
+    }
+    async function typeGrams(me, dialog, grams) {
+        const box = dialog.querySelector('input[inputmode="decimal"]')
+        await me.clear(box)
+        await me.type(box, grams)
+    }
+    const bar = dialog => within(dialog).getByRole('button', { name: /Other dishes/ })
+    const tick = (me, dialog, name) => me.click(within(dialog).getByRole('checkbox', { name }))
+    const saveButton = dialog => within(dialog).getByRole('button', { name: /^Sav/ })
+    const written = () => writes.filter(w => w.filters.some(f => f[0] === 'in'))
+
+    beforeEach(() => useWritable())
+
+    it('keeps the bar closed, with how many dishes and what amounts', async () => {
+        const me = userEvent.setup()
+        const dialog = await openBeans(me)
+        expect(bar(dialog)).toHaveAttribute('aria-expanded', 'false')
+        // Nachos, Soup and Old Wrap are not offered: not measured, and off the menu.
+        expect(within(dialog).getByText('3 more dishes, 40 g to 90 g')).toBeInTheDocument()
+        expect(within(dialog).queryByText('Bean Burrito')).toBeNull()
+    })
+
+    it('is not on a row nobody else uses', async () => {
+        const me = userEvent.setup()
+        showPage()
+        // Rice is the second row.
+        await me.click((await screen.findAllByRole('button', { name: 'Edit' }))[1])
+        const dialog = await screen.findByRole('dialog', { name: 'Edit Rice' })
+        expect(within(dialog).queryByText(/Other dishes/)).toBeNull()
+    })
+
+    it('is not on a new component', async () => {
+        const me = userEvent.setup()
+        showPage()
+        await me.click(await screen.findByRole('button', { name: '+ Add component' }))
+        expect(screen.queryByText(/Other dishes/)).toBeNull()
+    })
+
+    it('goes when No specific quantity is ticked, and the button goes back', async () => {
+        const me = userEvent.setup()
+        const dialog = await openBeans(me)
+        await typeGrams(me, dialog, '75')
+        await me.click(bar(dialog))
+        await tick(me, dialog, 'Bean Burrito')
+        expect(saveButton(dialog)).toHaveTextContent('Save on 2 dishes')
+
+        await me.click(within(dialog).getByRole('checkbox', { name: /No specific quantity/ }))
+        expect(within(dialog).queryByText(/Other dishes/)).toBeNull()
+        expect(saveButton(dialog)).toHaveTextContent('Save changes')
+
+        // Taken off again, the bar comes back with nothing ticked: a tick kept
+        // out of sight would have been saved without anybody seeing it.
+        await me.click(within(dialog).getByRole('checkbox', { name: /No specific quantity/ }))
+        await typeGrams(me, dialog, '75')
+        expect(bar(dialog)).toHaveAttribute('aria-expanded', 'false')
+        expect(saveButton(dialog)).toHaveTextContent('Save changes')
+        await me.click(bar(dialog))
+        expect(within(dialog).getByRole('checkbox', { name: 'Bean Burrito' })).not.toBeChecked()
+    })
+
+    it('sends exactly today\'s single update when nothing is ticked', async () => {
+        const me = userEvent.setup()
+        const dialog = await openBeans(me)
+        await typeGrams(me, dialog, '75')
+        expect(saveButton(dialog)).toHaveTextContent('Save changes')
+        await me.click(saveButton(dialog))
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+        expect(writes).toHaveLength(1)
+        expect(writes[0].filters).toEqual([['eq', 'id', 'k1']])
+        expect(writes[0].values).toMatchObject({ product_id: 'beans', quantity: 0.075, no_quantity: false })
+    })
+
+    it('sends the row, then one guarded update for the ticked dishes, and closes', async () => {
+        const me = userEvent.setup()
+        const dialog = await openBeans(me)
+        await typeGrams(me, dialog, '75')
+        await me.click(bar(dialog))
+        await tick(me, dialog, 'Bean Burrito')
+        await tick(me, dialog, 'Taco')
+        expect(saveButton(dialog)).toHaveTextContent('Save on 3 dishes')
+        await me.click(saveButton(dialog))
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+        expect(writes).toHaveLength(2)
+        expect(writes[0].filters).toEqual([['eq', 'id', 'k1']])
+        expect(writes[1].values).toEqual({ quantity: 0.075 })
+        expect(writes[1].filters).toEqual([
+            ['in', 'id', ['k3', 'k6']],
+            ['eq', 'product_id', 'beans'],
+            ['eq', 'no_quantity', false],
+        ])
+        // This dish's cost is read again: 75 g of beans at 10 and 200 g of rice at 2.
+        await waitFor(() => expect(screen.getByText('Cost').parentElement.textContent).toContain('€1.15'))
+    })
+
+    it('says what each ticked dish will cost before it is saved', async () => {
+        const me = userEvent.setup()
+        const dialog = await openBeans(me)
+        await typeGrams(me, dialog, '75')
+        await me.click(bar(dialog))
+        await tick(me, dialog, 'Bean Burrito')
+        // 90 g down to 75 g on a burrito of beans alone: 0.90 to 0.75.
+        expect(within(dialog).getByText(/cost €0\.90 to €0\.75/)).toBeInTheDocument()
+    })
+
+    it('never sends a dish that is not measured or off the menu', async () => {
+        const me = userEvent.setup()
+        const dialog = await openBeans(me)
+        await typeGrams(me, dialog, '75')
+        await me.click(bar(dialog))
+        await me.click(within(dialog).getByRole('button', { name: 'Select all' }))
+        expect(saveButton(dialog)).toHaveTextContent('Save on 4 dishes')
+        expect(within(dialog).getByText(/Used but not measured on Nachos/)).toBeInTheDocument()
+        expect(within(dialog).getByText(/Also on 2 dishes that are off the menu/)).toBeInTheDocument()
+        await me.click(saveButton(dialog))
+
+        await waitFor(() => expect(written()).toHaveLength(1))
+        expect(written()[0].filters[0][2].sort()).toEqual(['k2', 'k3', 'k6'])
+    })
+
+    it('stays open with the ticks kept when the other dishes fail, and saving again is allowed', async () => {
+        useWritable({ failOthers: true })
+        const me = userEvent.setup()
+        const dialog = await openBeans(me)
+        await typeGrams(me, dialog, '75')
+        await me.click(bar(dialog))
+        await tick(me, dialog, 'Bean Burrito')
+        await tick(me, dialog, 'Taco')
+        await me.click(saveButton(dialog))
+
+        const problem = await within(dialog).findByRole('alert')
+        expect(problem).toHaveTextContent('Saved on Beef Burrito. The other 2 dishes still have their old amounts.')
+        expect(problem).toHaveTextContent('Could not reach the server.')
+        expect(problem).toHaveTextContent('Press Save again to put 75 g on them.')
+        expect(screen.getByRole('dialog')).toBeInTheDocument()
+        expect(within(dialog).getByRole('checkbox', { name: 'Bean Burrito' })).toBeChecked()
+        expect(saveButton(dialog)).toHaveTextContent('Save on 3 dishes')
+        expect(saveButton(dialog)).not.toBeDisabled()
+
+        // This dish is saved, so it reads its new amount with no before and after.
+        const thisDish = within(dialog).getByRole('checkbox', { name: 'Beef Burrito (this dish)' }).parentElement
+        expect(thisDish).toHaveTextContent('75 g')
+        expect(thisDish).not.toHaveTextContent(/cost/)
+
+        // Saving again finishes the job: the same rows, and the dialog closes.
+        failing = false
+        await me.click(saveButton(dialog))
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+        expect(written()).toHaveLength(2)
+        expect(written()[1].filters[0]).toEqual(['in', 'id', ['k3', 'k6']])
+    })
+
+    it('names the dishes left alone when fewer rows come back than were sent', async () => {
+        useWritable({ short: 1 })
+        const me = userEvent.setup()
+        const dialog = await openBeans(me)
+        await typeGrams(me, dialog, '75')
+        await me.click(bar(dialog))
+        await tick(me, dialog, 'Bean Burrito')
+        await tick(me, dialog, 'Taco')
+        await me.click(saveButton(dialog))
+
+        // The last one of the two is the one that did not come back. Said in
+        // the dialog, beside the button, with the ticks gone.
+        expect(await within(dialog).findByText(/Saved, apart from Taco\./)).toBeInTheDocument()
+        expect(screen.getByRole('dialog')).toBeInTheDocument()
+        expect(saveButton(dialog)).toHaveTextContent('Save changes')
+        // Bean Burrito was written and reads as already there; Taco was not.
+        expect(within(dialog).getByText('Already 75 g')).toBeInTheDocument()
+        expect(within(dialog).getByRole('checkbox', { name: 'Taco' })).not.toBeChecked()
+    })
+
+    it('sends once when Save is pressed twice before the first answers', async () => {
+        let release
+        useWritable({ hold: new Promise(resolve => { release = resolve }) })
+        const me = userEvent.setup()
+        const dialog = await openBeans(me)
+        await typeGrams(me, dialog, '75')
+        await me.click(bar(dialog))
+        await tick(me, dialog, 'Bean Burrito')
+
+        const form = dialog.querySelector('form')
+        fireEvent.submit(form)
+        fireEvent.submit(form)
+        expect(saveButton(dialog)).toHaveTextContent('Saving...')
+        // Nothing can be shut or ticked while it saves.
+        expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled()
+        expect(within(dialog).getByRole('checkbox', { name: 'Taco' })).toBeDisabled()
+        release()
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+        expect(writes.filter(w => w.filters.some(f => f[1] === 'id' && f[2] === 'k1'))).toHaveLength(1)
+        expect(written()).toHaveLength(1)
+    })
+})
+
+// The amounts in the ingredient list are said the way the kitchen says them.
+describe('amounts in the ingredient list', () => {
+    const CHEESE = { id: 'cheese', name: 'Cheese', section: 'Dry', unit: 'KG', is_mix: false, is_active: true }
+    const MILK = { id: 'milk', name: 'Milk', section: 'Cold Room', unit: 'Litre', is_mix: false, is_active: true }
+    const SALT = { id: 'salt', name: 'Salt', section: 'Dry', unit: 'KG', is_mix: false, is_active: true }
+    const row = (id, product_id, extra) => ({ id, menu_item_id: 'm1', product_id, no_quantity: false, ...extra })
+    const tables = () => tablesFor({
+        products: [...CATALOGUE, CHEESE, MILK, SALT],
+        menu_item_components: [
+            row('a1', 'cheese', { quantity: 0.075 }),
+            row('a2', 'milk', { quantity: 0.25 }),
+            row('a3', 'tortilla', { quantity: 2 }),
+            row('a4', 'salt', { quantity: null, no_quantity: true }),
+        ],
+        product_allergens: [],
+    })
+
+    beforeEach(() => { confirmMock.mockClear(); useTables(tables()) })
+
+    it('shows a KG product in grams', async () => {
+        showPage()
+        expect((await screen.findAllByText('75 g')).length).toBeGreaterThan(0)
+        expect(screen.queryByText('0.075 KG')).toBeNull()
+    })
+
+    it('shows a Litre product in ml', async () => {
+        showPage()
+        expect((await screen.findAllByText('250 ml')).length).toBeGreaterThan(0)
+    })
+
+    it('keeps a product in other units in its own unit', async () => {
+        showPage()
+        expect((await screen.findAllByText('2 Units')).length).toBeGreaterThan(0)
+    })
+
+    it('still says Used, not measured for a line with no amount', async () => {
+        showPage()
+        expect((await screen.findAllByText('Used, not measured')).length).toBeGreaterThan(0)
+    })
+
+    it('reads the quantity in grams when asking to remove a line', async () => {
+        const me = userEvent.setup()
+        showPage()
+        await screen.findAllByText('75 g')
+        const cheese = screen.getAllByText('Cheese').map(el => el.closest('tr')).find(Boolean)
+        await me.click(within(cheese).getByRole('button', { name: 'Remove' }))
+        await waitFor(() => expect(confirmMock).toHaveBeenCalled())
+        const { details } = confirmMock.mock.calls[0][0]
+        expect(details).toContainEqual({ label: 'Quantity', value: '75 g' })
     })
 })
