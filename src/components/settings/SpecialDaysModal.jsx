@@ -34,7 +34,9 @@ import {
 
 const EMPTY_FORM = { from: '', to: '', kind: 'closed', opensAt: '', closesAt: '' }
 
-export default function SpecialDaysModal({ onClose }) {
+// onChanged is told whenever a write has landed, so a screen showing these days
+// can read them again. A dialog opened only to look calls nothing.
+export default function SpecialDaysModal({ onClose, onChanged }) {
     const { user } = useAuth()
     const { activeRestaurant } = useRestaurant()
     const restaurantId = activeRestaurant?.id
@@ -114,7 +116,7 @@ export default function SpecialDaysModal({ onClose }) {
             const { error: err, saved } = await saveRun(supabase, { restaurantId, userId: user?.id, notes, run })
             // Read again whenever the days were written, even if the sales side
             // then failed, so the list shows what is really there.
-            if (saved) setReload(n => n + 1)
+            if (saved) { setReload(n => n + 1); onChanged?.() }
             if (err) {
                 setError(saved
                     ? `The days are saved, but their sales days could not be updated to match. Press Add again to try once more. ${friendlyError(err)}`
@@ -131,7 +133,7 @@ export default function SpecialDaysModal({ onClose }) {
         await once(async () => {
             setError('')
             const { error: err, saved } = await saveBackToNormal(supabase, { restaurantId, userId: user?.id, note })
-            if (saved) setReload(n => n + 1)
+            if (saved) { setReload(n => n + 1); onChanged?.() }
             if (err) {
                 setError(saved
                     ? `${dayLabel(note.note_date)} is back to normal, but its sales day could not be marked open. ${friendlyError(err)}`
@@ -142,8 +144,13 @@ export default function SpecialDaysModal({ onClose }) {
 
     const entries = comingUp(notes, openingHours, today)
 
+    // Closing waits for a write in flight. Closed mid-save, a late error would
+    // have nowhere to show, and a screen that reads again when this closes
+    // (Restaurant settings) would read before the write landed.
+    const closeUnlessSaving = () => { if (!saving) onClose() }
+
     return (
-        <Modal title="Special days" onClose={onClose} width="max-w-2xl">
+        <Modal title="Special days" onClose={closeUnlessSaving} width="max-w-2xl">
             <div>
                 {error && <ErrorBanner className="mx-6 mt-4">{error}</ErrorBanner>}
 
@@ -303,7 +310,7 @@ export default function SpecialDaysModal({ onClose }) {
                 </ModalSection>
 
                 <div className={modalFooter}>
-                    <button type="button" onClick={onClose} className={primaryButton()}>
+                    <button type="button" onClick={closeUnlessSaving} disabled={saving} className={primaryButton()}>
                         Done
                     </button>
                 </div>

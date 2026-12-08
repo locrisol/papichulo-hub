@@ -127,7 +127,10 @@ export default function RestaurantPage() {
     }, [activeRestaurant, refresh])
 
     // Read again when the Special days dialog closes, since the card is a
-    // summary of what that dialog holds. A reply that comes back after the
+    // summary of what that dialog holds, and it is also how a failed read is
+    // tried again ("Open them to try again"). The card is hidden behind the
+    // dialog, and closing waits for any save, so the read on close always comes
+    // after the write. A reply that comes back after the
     // restaurant was switched is dropped.
     const restaurantId = activeRestaurant?.id
     useEffect(() => {

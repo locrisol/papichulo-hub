@@ -28,6 +28,7 @@ import RosterDay from '@/components/roster/RosterDay'
 import RosterWeek from '@/components/roster/RosterWeek'
 import ShareWeekButton from '@/components/roster/ShareWeekButton'
 import OpeningHoursModal from '@/components/settings/OpeningHoursModal'
+import SpecialDaysModal from '@/components/settings/SpecialDaysModal'
 import BreakRulesModal from '@/components/settings/BreakRulesModal'
 import RosterRulesModal from '@/components/settings/RosterRulesModal'
 import ShiftDialog from '@/components/roster/ShiftDialog'
@@ -61,10 +62,11 @@ export default function RosterPage() {
     const { activeRestaurant } = useRestaurant()
     const { user } = useAuth()
     const confirm = useConfirm()
-    // Opening hours, the break and roster rules and the every week list are
-    // all kept on the restaurant row, and an owner cannot change that row. The
-    // four buttons only ever refused them, with a message about a setting
-    // that could not be found.
+    // These are the restaurant's settings, shown to the same people who get
+    // Restaurant settings (a store manager or a super admin), which is why
+    // Special days sits with them. The ones kept on the restaurant row only
+    // ever refused an owner, with a message about a setting that could not be
+    // found.
     const configures = can(user, RESTAURANT_CONFIG)
 
     const [employees, setEmployees] = useState([])
@@ -941,8 +943,8 @@ export default function RosterPage() {
             </div>
             </>}
 
-            {/* Day or week, and the four things you reach for while building
-                one. They were a link in the corner and three trips to the
+            {/* Day or week, and the settings you reach for while building
+                the week. They were a link in the corner and three trips to the
                 settings screen, which is three trips too many when the reason
                 you want the break rules is that the roster in front of you is
                 giving somebody the wrong break. */}
@@ -987,6 +989,12 @@ export default function RosterPage() {
                         <>
                             <button type="button" onClick={() => setSettingsOpen('hours')} className={secondaryButton}>
                                 Opening hours
+                            </button>
+                            {/* Reached from here as well as from Restaurant
+                                settings, because Christmas gets planned while
+                                looking at the roster weeks. */}
+                            <button type="button" onClick={() => setSettingsOpen('special')} className={secondaryButton}>
+                                Special days
                             </button>
                             <button type="button" onClick={() => setSettingsOpen('breaks')} className={secondaryButton}>
                                 Break rules
@@ -1167,6 +1175,16 @@ export default function RosterPage() {
                 />
             )}
             {settingsOpen === 'hours' && <OpeningHoursModal onClose={() => setSettingsOpen(null)} />}
+            {/* The week on screen reads the notes for its own seven days, so a
+                day just closed or given other hours is fetched again, quietly,
+                as soon as the write lands. Waiting for the dialog to close
+                could read the week before the days were saved. */}
+            {settingsOpen === 'special' && (
+                <SpecialDaysModal
+                    onChanged={() => load({ quiet: true })}
+                    onClose={() => setSettingsOpen(null)}
+                />
+            )}
             {settingsOpen === 'breaks' && <BreakRulesModal onClose={() => setSettingsOpen(null)} />}
             {settingsOpen === 'rules' && <RosterRulesModal onClose={() => setSettingsOpen(null)} />}
 

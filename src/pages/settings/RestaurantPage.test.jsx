@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { screen, waitFor, cleanup } from '@testing-library/react'
+import { screen, waitFor, cleanup, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { mockSupabase, renderWithRouter } from '@/test/helpers'
 
@@ -215,6 +215,30 @@ describe('the Special days card', () => {
         withDays([], { message: 'offline' })
         renderWithRouter(<RestaurantPage />)
         expect(await screen.findByText('The special days could not be read. Open them to try again.')).toBeInTheDocument()
+    })
+
+    it('tries the read again when the dialog is closed', async () => {
+        withDays([])
+        const base = db.from.getMockImplementation()
+        let first = true
+        db.from.mockImplementation(table => {
+            const chain = base(table)
+            if (table === 'day_notes' && first) {
+                first = false
+                chain.then = (res, rej) => Promise.resolve({ data: null, error: { message: 'offline' } }).then(res, rej)
+            }
+            return chain
+        })
+        const me = userEvent.setup()
+        renderWithRouter(<RestaurantPage />)
+        expect(await screen.findByText('The special days could not be read. Open them to try again.')).toBeInTheDocument()
+
+        await me.click(screen.getByRole('button', { name: 'Set special days' }))
+        const dialog = await screen.findByRole('dialog', { name: 'Special days' })
+        await me.click(within(dialog).getByRole('button', { name: 'Done' }))
+
+        expect(await screen.findByText(/Nothing set\./)).toBeInTheDocument()
+        expect(screen.queryByText('The special days could not be read. Open them to try again.')).not.toBeInTheDocument()
     })
 
     beforeEach(() => {

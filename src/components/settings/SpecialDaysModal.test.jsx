@@ -44,8 +44,8 @@ const calls = (table, method) => made
     .filter(m => m.table === table)
     .flatMap(m => m.q[method].mock.calls)
 
-async function open() {
-    render(<SpecialDaysModal onClose={() => {}} />)
+async function open(props = {}) {
+    render(<SpecialDaysModal onClose={() => {}} {...props} />)
     await waitFor(() => expect(screen.queryByText('Loading...')).toBeNull())
 }
 
@@ -292,5 +292,77 @@ describe('the hint and a failed sales step', () => {
         await waitFor(() => expect(screen.getByText(/The days are saved, but their sales days could not be updated/)).toBeInTheDocument())
         expect(screen.getByLabelText('First day')).toHaveValue('2026-12-25')
         await waitFor(() => expect(calls('day_notes', 'select').length).toBeGreaterThan(reads))
+    })
+})
+
+describe('telling the screen behind it', () => {
+    it('says so after a successful Add, and not before it has landed', async () => {
+        heldUpsert = heldQuery({ data: null, error: null })
+        const onChanged = vi.fn()
+        const me = userEvent.setup()
+        await open({ onChanged })
+
+        pick('First day', '2026-12-25')
+        await me.click(screen.getByRole('button', { name: 'Add' }))
+        expect(onChanged).not.toHaveBeenCalled()
+
+        heldUpsert.release()
+        await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
+    })
+
+    it('says so after a successful ×', async () => {
+        tables.day_notes = { data: [row({ note: 'Staff party' })], error: null }
+        const onChanged = vi.fn()
+        const me = userEvent.setup()
+        await open({ onChanged })
+
+        await me.click(screen.getByRole('button', { name: 'Back to normal, Fri 25 Dec' }))
+        await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
+    })
+
+    it('says nothing when it is only opened and closed', async () => {
+        const onChanged = vi.fn()
+        const onClose = vi.fn()
+        const me = userEvent.setup()
+        await open({ onChanged, onClose })
+
+        await me.click(screen.getByRole('button', { name: 'Done' }))
+        expect(onClose).toHaveBeenCalledTimes(1)
+        expect(onChanged).not.toHaveBeenCalled()
+    })
+
+    it('says nothing when the write fails', async () => {
+        const onChanged = vi.fn()
+        const me = userEvent.setup()
+        await open({ onChanged })
+        tables.day_notes = { data: [], error: { message: 'boom' } }
+
+        pick('First day', '2026-12-25')
+        await me.click(screen.getByRole('button', { name: 'Add' }))
+        await screen.findByRole('alert')
+        expect(onChanged).not.toHaveBeenCalled()
+    })
+})
+
+describe('closing while a write is on its way', () => {
+    it('holds Done, the cross and Escape until it has landed', async () => {
+        heldUpsert = heldQuery({ data: null, error: null })
+        const onClose = vi.fn()
+        const me = userEvent.setup()
+        await open({ onClose })
+
+        pick('First day', '2026-12-25')
+        await me.click(screen.getByRole('button', { name: 'Add' }))
+
+        expect(screen.getByRole('button', { name: 'Done' })).toBeDisabled()
+        await me.click(screen.getByRole('button', { name: 'Close' }))
+        await me.keyboard('{Escape}')
+        expect(onClose).not.toHaveBeenCalled()
+
+        heldUpsert.release()
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Done' })).toBeEnabled())
+        // Once the save is done Escape closes it again.
+        await me.keyboard('{Escape}')
+        expect(onClose).toHaveBeenCalledTimes(1)
     })
 })
