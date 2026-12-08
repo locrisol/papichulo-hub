@@ -20,6 +20,8 @@ import {
     employeeProblem,
     employeeNote,
     employeeRow,
+    newPermissionArrived,
+    keepRenewal,
     EMPTY_EMPLOYEE,
     NO_COLOUR,
 } from '@/lib/team'
@@ -531,6 +533,10 @@ export default function EmployeesPage() {
                         users={users}
                         employees={employees}
                         editingId={editing?.id}
+                        onNewPermission={editing?.permission_renewal_applied
+                            ? () => setForm(newPermissionArrived)
+                            : undefined}
+                        onKeepRenewal={() => setForm(keepRenewal)}
                     />
                 </Modal>
             )}

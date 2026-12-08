@@ -5,7 +5,8 @@ import { roleLabel } from '@/lib/access'
 import { todayISO, fullDate } from '@/lib/dates'
 import { WORK_PERMISSIONS, permissionFor, FOOD_SAFETY_LEVELS, expiryFrom } from '@/lib/workRules'
 import {
-    modalFooter, labelClass, fieldClass, hintClass, primaryButton, secondaryButton, checkbox, checkRow,
+    modalFooter, labelClass, fieldClass, askField, hintClass, primaryButton, secondaryButton, checkbox, checkRow,
+    goodNote,
 } from '@/lib/controlStyles'
 import ModalSection from '@/components/ui/ModalSection'
 import ErrorBanner from '@/components/ui/ErrorBanner'
@@ -27,9 +28,16 @@ export default function EmployeeForm({
     users,
     employees,
     editingId,
+    onNewPermission,
+    onKeepRenewal,
 }) {
 
     const available = linkableUsers(users, employees, editingId)
+
+    // The old permission, while New permission arrived is pressed and not yet
+    // saved. See newPermissionArrived.
+    const done = formData.renewalDone
+    const needsExpiry = permissionFor(formData.workPermission).expires
 
     return (
         <form onSubmit={onSubmit}>
@@ -205,19 +213,47 @@ export default function EmployeeForm({
                         )}
                     </div>
                     <div>
-                        <label className={labelClass}>Permission</label>
-                        <LockedField label="Permission" value={formData.workPermission}
-                            display={permissionFor(formData.workPermission).label}>
-                            <select
-                                value={formData.workPermission}
-                                onChange={e => onChange('workPermission', e.target.value)}
-                                className={fieldClass}
-                            >
-                                {WORK_PERMISSIONS.map(p => (
-                                    <option key={p.value} value={p.value}>{p.label}</option>
-                                ))}
-                            </select>
-                        </LockedField>
+                        {/* Open, still on the old stamp, while a new permission
+                            is being put in. It usually stays the same; when it
+                            does not, this is where it changes. Back behind its
+                            lock after Not yet, since a locked field decides when
+                            it first appears and this one appears again. */}
+                        {done ? (
+                            <>
+                                <label htmlFor="new-permission-stamp" className={labelClass}>Permission</label>
+                                <select
+                                    id="new-permission-stamp"
+                                    value={formData.workPermission}
+                                    onChange={e => onChange('workPermission', e.target.value)}
+                                    className={fieldClass}
+                                >
+                                    {WORK_PERMISSIONS.map(p => (
+                                        <option key={p.value} value={p.value}>{p.label}</option>
+                                    ))}
+                                </select>
+                                <p className={hintClass}>
+                                    {formData.workPermission === done.permission
+                                        ? 'Leave it unless the new permission has a different stamp.'
+                                        : `Was ${permissionFor(done.permission).label}.`}
+                                </p>
+                            </>
+                        ) : (
+                            <>
+                                <label className={labelClass}>Permission</label>
+                                <LockedField label="Permission" value={formData.workPermission}
+                                    display={permissionFor(formData.workPermission).label}>
+                                    <select
+                                        value={formData.workPermission}
+                                        onChange={e => onChange('workPermission', e.target.value)}
+                                        className={fieldClass}
+                                    >
+                                        {WORK_PERMISSIONS.map(p => (
+                                            <option key={p.value} value={p.value}>{p.label}</option>
+                                        ))}
+                                    </select>
+                                </LockedField>
+                            </>
+                        )}
                         {permissionFor(formData.workPermission).term !== null && (
                             <p className="text-xs text-amber-700 mt-1">
                                 {permissionFor(formData.workPermission).term} hours a week in term time,
@@ -228,30 +264,63 @@ export default function EmployeeForm({
                     </div>
                 </div>
 
-                <div className="mb-1">
-                    <label className={labelClass}>Permission expires</label>
-                    <LockedField label="Permission expiry" value={formData.workPermissionExpires}
-                        display={fullDate(formData.workPermissionExpires)}>
+                {/* The new permission's expiry goes where the old one was, open
+                    and waiting, rather than in a second date box further down.
+                    One expiry on the form at a time. */}
+                {done ? (
+                    <div className="mb-1">
+                        <label htmlFor="new-permission-expires" className={labelClass}>
+                            New permission expires
+                        </label>
                         <input
+                            id="new-permission-expires"
                             type="date"
                             value={formData.workPermissionExpires}
+                            min={done.expires || undefined}
                             onChange={e => onChange('workPermissionExpires', e.target.value)}
-                            className={fieldClass}
+                            autoFocus
+                            className={needsExpiry ? askField : fieldClass}
                         />
-                    </LockedField>
-                    <p className={hintClass}>
-                        The roster warns two months before it expires. Once it has expired, it stops the
-                        week being published, unless they applied to renew before then.
-                    </p>
-                </div>
+                        {(done.expires || !needsExpiry) && (
+                            <p className={hintClass}>
+                                {needsExpiry
+                                    ? `The old one ran to ${fullDate(done.expires)}.`
+                                    : 'Not needed for a permission with no restriction.'}
+                            </p>
+                        )}
+                    </div>
+                ) : (
+                    <div className="mb-1">
+                        <label className={labelClass}>Permission expires</label>
+                        <LockedField label="Permission expiry" value={formData.workPermissionExpires}
+                            display={fullDate(formData.workPermissionExpires)}>
+                            <input
+                                type="date"
+                                value={formData.workPermissionExpires}
+                                onChange={e => onChange('workPermissionExpires', e.target.value)}
+                                className={fieldClass}
+                            />
+                        </LockedField>
+                        <p className={hintClass}>
+                            The roster warns two months before it expires. Once it has expired, it stops the
+                            week being published, unless they applied to renew before then.
+                        </p>
+                    </div>
+                )}
 
                 {/* Only shown once there is an expiry to be waiting on, since
                     without one it is a date about nothing.
 
                     The date matters rather than a tick: the grace period only
                     applies where the renewal went in before the permission ran
-                    out, so the app has to know which came first. */}
-                {formData.workPermissionExpires && (
+                    out, so the app has to know which came first.
+
+                    Not while a new permission is being put in. The renewal is
+                    the thing coming off, and the box would open empty the moment
+                    the new expiry was typed, then stay open after Not yet with
+                    the old date back in it, because a locked field decides once,
+                    when it first appears. */}
+                {formData.workPermissionExpires && !done && (
                     <div className="mb-1 mt-4">
                         <label className={labelClass}>Renewal applied for on</label>
                         <LockedField label="Renewal date" value={formData.permissionRenewalApplied}
@@ -287,6 +356,37 @@ export default function EmployeeForm({
                             />
                             <p className={hintClass}>Off the receipt they were given.</p>
                         </LockedField>
+                    </div>
+                )}
+
+                {/* The renewal's own ending. Offered only on a record that had a
+                    renewal when it was opened (the page passes onNewPermission
+                    then and not otherwise), so a renewal date typed a moment ago
+                    is not offered as already come through. */}
+                {onNewPermission && !done && formData.permissionRenewalApplied && (
+                    <div className="mt-4 rounded-lg border border-border bg-app-bg p-3 flex flex-wrap items-center gap-3">
+                        <p className="flex-1 min-w-[12rem] text-sm text-gray-800">
+                            When their new permission comes, press this, type its expiry and check the
+                            stamp. The renewal date and the OREG number come off in the same save.
+                        </p>
+                        <button type="button" onClick={onNewPermission} className={secondaryButton}>
+                            New permission arrived
+                        </button>
+                    </div>
+                )}
+
+                {done && (
+                    <div className={`${goodNote} mt-4 flex flex-wrap items-center gap-3`}>
+                        <p className="flex-1 min-w-[12rem]">
+                            {done.applied
+                                ? `The renewal applied for on ${fullDate(done.applied)}`
+                                : 'The renewal'}
+                            {done.reference ? ' and its OREG number come' : ' comes'} off when you save.
+                            The change log keeps the old ones.
+                        </p>
+                        <button type="button" onClick={onKeepRenewal} className={secondaryButton}>
+                            Not yet
+                        </button>
                     </div>
                 )}
 
