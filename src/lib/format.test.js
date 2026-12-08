@@ -1,5 +1,34 @@
 import { describe, it, expect } from 'vitest'
-import { fmtMoney, fmtQty, fmtPct, num, namesList, round2, round4 } from '@/lib/format'
+import { fmtMoney, fmtQty, fmtAmount, fmtPct, num, namesList, round2, round4 } from '@/lib/format'
+
+describe('fmtAmount', () => {
+  it('says a kilo amount in grams', () => {
+    expect(fmtAmount(0.075, 'KG')).toBe('75 g')
+    expect(fmtAmount('0.0750', 'KG')).toBe('75 g')
+  })
+
+  // 0.07 times 1000 is 70.00000000000001 in binary.
+  it('does not show the binary remainder', () => {
+    expect(fmtAmount(0.07, 'KG')).toBe('70 g')
+    expect(fmtAmount(0.035, 'KG')).toBe('35 g')
+  })
+
+  it('says a litre amount in ml', () => {
+    expect(fmtAmount(0.25, 'Litre')).toBe('250 ml')
+  })
+
+  it('keeps any other unit as it is', () => {
+    expect(fmtAmount(3, 'Units')).toBe('3 Units')
+    expect(fmtAmount(2.5, 'Units')).toBe('2.5 Units')
+    expect(fmtAmount(0.0625, 'Units')).toBe('0.0625 Units')
+  })
+
+  it('is a dash when there is no amount', () => {
+    expect(fmtAmount(null, 'KG')).toBe('—')
+    expect(fmtAmount('', 'KG')).toBe('—')
+    expect(fmtAmount(undefined, 'Units')).toBe('—')
+  })
+})
 
 describe('fmtMoney', () => {
   it('formats a value over 1000 with a thousands separator and 2 decimals', () => {
