@@ -880,54 +880,46 @@ describe('what each email of the hours said', () => {
     })
 })
 
-// Migration 016, 13 November 2026.
+// Migration 016, 13 November 2026, and 018, 1 December 2026: the monthly
+// report is a calendar month.
 describe('the monthly report', () => {
     const start = schema.indexOf('CREATE TABLE IF NOT EXISTS "public"."weekly_reports" (')
     const table = schema.slice(start, schema.indexOf(');', start))
-    const migration = readFileSync('supabase/migrations/016_monthly_reports.sql', 'utf8')
-    const fnOf = text => {
-        const at = text.indexOf('create or replace function public.make_four_week_reports')
-        return text.slice(at, text.indexOf('end $$;', at))
-    }
+    const migration = readFileSync('supabase/migrations/018_monthly_by_calendar_month.sql', 'utf8')
 
     it('says how many weeks a report covers, last, where 016 puts it on live', () => {
         expect(table).toMatch(/"previous_figures" "jsonb",\s+"weeks" smallint DEFAULT 1 NOT NULL,/)
         expect(table).toContain('CONSTRAINT "weekly_reports_weeks_known" CHECK (("weeks" = ANY (ARRAY[1, 4])))')
-        expect(table).toContain(`("week_start" >= '2026-10-04'::"date") AND ((("week_start" - '2026-10-04'::"date") % 28) = 0)`)
     })
 
-    // A week and its four weeks share a Sunday.
-    it('keeps one report a week and one a block, on the same Sunday', () => {
+    // His, 1 December 2026: the 1st to the last day, not 28 days from 4 October.
+    it('keeps a monthly report on the 1st of its month', () => {
+        expect(table).toContain('CONSTRAINT "weekly_reports_month_on_its_first" CHECK ((("weeks" = 1) OR (EXTRACT(day FROM "week_start") = (1)::numeric)))')
+        expect(table).not.toContain('weekly_reports_four_weeks_on_the_count')
+        expect(migration).toContain('check (weeks = 1 or extract(day from week_start) = 1);')
+        expect(migration).toContain('drop constraint if exists weekly_reports_four_weeks_on_the_count;')
+    })
+
+    // A week and a month can share a date: 1 November 2026 is both.
+    it('keeps one report a week and one a month, even on the same date', () => {
         expect(schema).toContain('ADD CONSTRAINT "weekly_reports_restaurant_id_week_start_weeks_key" UNIQUE ("restaurant_id", "week_start", "weeks");')
         expect(schema).not.toContain('"weekly_reports_restaurant_id_week_start_key"')
     })
 
-    // His "starting with week 44", and only completed weeks.
-    it('makes a block only from 1 November, once its four weeks are sent and its days are over', () => {
-        const fn = fnOf(schema)
-        expect(fn).toContain("since date default date '2026-11-01'")
-        expect(fn).toContain("w.weeks = 1 and w.status = 'published'")
-        expect(fn).toContain('having count(*) = 4')
-        expect(fn).toContain('due.first_week + 27 >= today')
-        expect(fn).toContain("(now() at time zone 'Europe/Dublin')::date")
-        expect(fn).toContain('on conflict (restaurant_id, week_start, weeks) do nothing')
-        expect(fn).not.toMatch(/current_date|net\.http|weekly-report-email/)
+    // A manager starts it from the Reports list, the way a week is started.
+    it('is never made by the database', () => {
+        expect(schema).not.toMatch(/make_four_week_reports|four_weeks_when_sent|weekly_reports_make_four_weeks/)
+        expect(migration).toContain('drop trigger if exists weekly_reports_make_four_weeks on public.weekly_reports;')
+        expect(migration).toContain('drop function if exists public.four_weeks_when_sent();')
+        expect(migration).toContain('drop function if exists public.make_four_week_reports(uuid, date);')
     })
 
-    it('makes it when a weekly report is sent, and never on its own row', () => {
-        expect(schema).toContain(`CREATE OR REPLACE TRIGGER "weekly_reports_make_four_weeks" AFTER INSERT OR UPDATE OF "status" ON "public"."weekly_reports" FOR EACH ROW WHEN ((("new"."weeks" = 1) AND ("new"."status" = 'published'::"text"))) EXECUTE FUNCTION "public"."four_weeks_when_sent"();`)
-    })
-
-    it('lets nobody signed in call it', () => {
-        for (const fn of ['make_four_week_reports(uuid, date)', 'four_weeks_when_sent()']) {
-            expect(schema).toContain(`revoke all on function public.${fn} from public, anon, authenticated, service_role;`)
-            expect(schema).toContain(`grant execute on function public.${fn} to service_role;`)
-            expect(migration).toContain(`revoke all on function public.${fn} from public, anon, authenticated, service_role;`)
-        }
-    })
-
-    it('is the same function in the migration as in schema.sql', () => {
-        expect(fnOf(migration)).toBe(fnOf(schema))
+    // Only the empty drafts the old trigger made, and never one sent.
+    it('deletes only the four-week drafts nobody sent, and stops on one that was', () => {
+        expect(migration).toContain("where weeks = 4 and created_by is null and status = 'draft' and send_count = 0;")
+        expect(migration).toContain("where weeks = 4 and created_by is null and (status <> 'draft' or send_count > 0)) then")
+        expect(migration).toMatch(/^begin;$/m)
+        expect(migration).toMatch(/^commit;$/m)
     })
 
     it('tells the badge how many weeks each report covers', () => {

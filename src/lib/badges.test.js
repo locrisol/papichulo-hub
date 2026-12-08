@@ -95,27 +95,36 @@ describe('reports owed', () => {
         expect(reportsOwed([], '2026-10-14')).toBe(0)
     })
 
-    // The monthly report (his, 13 November 2026) shares its first week's
-    // Sunday and is a job of its own.
+    // The monthly report, a calendar month (his, 1 December 2026), is a job of
+    // its own, and can share a date with a week: 1 November 2026 is both.
     describe('with a monthly report', () => {
         const today = '2026-12-02'
         const weeks = ['2026-10-25', '2026-11-01', '2026-11-08', '2026-11-15', '2026-11-22'].map(sent)
         const monthly = over => ({ week_start: '2026-11-01', weeks: 4, status: 'draft', send_count: 0, ...over })
+        const sentMonth = over => monthly({ status: 'published', send_count: 1, sent_to: ['a@b.ie'], ...over })
 
-        it('counts one waiting to be sent, once, and never takes it for its first week', () => {
-            expect(reportsOwed(weeks, today)).toBe(0)
+        it('counts November once from the 1st of December until it is sent, never as its first week', () => {
+            expect(reportsOwed(weeks, today)).toBe(1)
             expect(reportsOwed([...weeks, monthly()], today)).toBe(1)
+            expect(reportsOwed([...weeks, sentMonth()], today)).toBe(0)
         })
 
         it('counts one reopened or sent with no mail, and not one sent', () => {
             expect(reportsOwed([...weeks, monthly({ send_count: 1 })], today)).toBe(1)
             expect(reportsOwed([...weeks, monthly({ status: 'published', send_count: 1, sent_to: null })], today)).toBe(1)
-            expect(reportsOwed([...weeks, monthly({ status: 'published', send_count: 1, sent_to: ['a@b.ie'] })], today)).toBe(0)
         })
 
-        // The one made by hand to try it on, October, never lights the badge.
+        it('owes nothing for a month not over yet', () => {
+            expect(reportsOwed(weeks, '2026-11-30')).toBe(0)
+        })
+
+        // October, made to try it on, never lights the badge, started or not.
         it('says nothing about October', () => {
-            expect(reportsOwed([...weeks, monthly({ week_start: '2026-10-04' })], today)).toBe(0)
+            expect(reportsOwed([...weeks, sentMonth(), monthly({ week_start: '2026-10-01' })], today)).toBe(0)
+        })
+
+        it('owes no month to a restaurant that has never sent a report', () => {
+            expect(reportsOwed([], today)).toBe(0)
         })
     })
 })

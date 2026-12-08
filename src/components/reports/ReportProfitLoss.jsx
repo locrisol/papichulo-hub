@@ -80,7 +80,7 @@ const lockedMoneyBox = `${lockedField} w-full px-2 py-1.5 text-base pointer-fine
 // One standing cost. Locked until somebody opens it, unless it has never been
 // set, in which case it is open from the start and stays open. On the first
 // report every line is like that, and so is any line added afterwards.
-function OverheadLine({ item, net, canEdit, onSave, onRename, onRemove, isNew = false }) {
+function OverheadLine({ item, net, canEdit, onSave, onRename, onRemove, isNew = false, span = 'week' }) {
     const confirm = useConfirm()
     const never = startsOpen(item)
     const [open, setOpen] = useState(false)
@@ -120,6 +120,15 @@ function OverheadLine({ item, net, canEdit, onSave, onRename, onRemove, isNew = 
         // first figure is typed would mean pressing Open again to fix a typo,
         // which is the opposite of what the first report needs.
         if (!never) setOpen(false)
+        // A line never typed, the way a monthly report's start, saves whatever
+        // is typed, nought included: nought is an answer there, and with the
+        // amount read as Number(null) || 0 a typed 0 looked like no change and
+        // was never saved, so the month stayed held for it.
+        if (item.amount == null) {
+            if (draft === '') return
+            await onSave(item.id, Number(draft))
+            return
+        }
         const next = draft === '' ? 0 : Number(draft)
         if (Math.abs(next - amount) < 0.005) return
         await onSave(item.id, next)
@@ -221,8 +230,8 @@ function OverheadLine({ item, net, canEdit, onSave, onRename, onRemove, isNew = 
             extra={(changed || isNew) && (
                 <span className="text-xs text-accent-ink">
                     {changed
-                        ? `Changed this week, was ${fmtMoney(item.carried_from)}. The report will say so.`
-                        : 'New this week. The report will say so.'}
+                        ? `Changed this ${span}, was ${fmtMoney(item.carried_from)}. The report will say so.`
+                        : `New this ${span}. The report will say so.`}
                 </span>
             )}
         />
@@ -310,6 +319,63 @@ function DeliveryLine({ row, statement, waiting, canEdit, onSave }) {
     )
 }
 
+// One platform on a monthly report: one figure typed for the month, what it
+// charged in commission and fees (his, 5 December 2026), and the share that is
+// of what it took in the month. No statement week: a month's days are its own.
+function MonthDeliveryLine({ row, month, canEdit, onSave }) {
+    const { platform } = row
+    const [draft, setDraft] = useState(row.amount == null ? '' : String(row.amount))
+
+    // Nought is an answer, so it is saved; an empty box on a line never typed
+    // is not.
+    async function commit() {
+        if (draft === '' && row.amount == null) return
+        const next = draft === '' ? 0 : Number(draft)
+        if (row.amount != null && Math.abs(next - row.amount) < 0.005) return
+        await onSave(platform, next)
+    }
+
+    return (
+        <Row
+            left={
+                <>
+                    <span className="flex-1 min-w-0 text-sm text-gray-800">{platform.name}</span>
+                    <span className="text-xs tabular-nums text-muted whitespace-nowrap">
+                        {fmtMoney(row.taken)} taken
+                    </span>
+                </>
+            }
+            right={
+                <>
+                    {canEdit ? (
+                        <div className={moneyCell}>
+                            <input
+                                {...numberField({ value: draft, onChange: setDraft, decimals: 2 })}
+                                onBlur={commit}
+                                onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }}
+                                placeholder="0.00"
+                                aria-label={`What ${platform.name} charged for ${month}`}
+                                className={row.typed ? moneyBox : openMoneyBox}
+                            />
+                        </div>
+                    ) : (
+                        <span className="flex-1 sm:flex-none sm:w-28 text-right text-sm tabular-nums font-semibold text-gray-900">
+                            {fmtMoney(row.amount)}
+                        </span>
+                    )}
+                    <span className={`w-14 text-right text-sm tabular-nums font-bold ${
+                        row.rate == null ? 'text-muted' : 'text-gray-900'}`}>
+                        {fmtPct(row.rate, 2)}
+                    </span>
+                </>
+            }
+            extra={!row.typed && canEdit && (
+                <span className="text-xs text-accent-ink">Type what it charged for {month}. 0 if nothing.</span>
+            )}
+        />
+    )
+}
+
 // A plain line of figures: a name, an amount, a share. The totals and the run
 // down to what was left. The monthly report draws its lines with it too.
 export function FigureRow({ label, hint, amount, share, tint, strong }) {
@@ -336,8 +402,13 @@ export function FigureRow({ label, hint, amount, share, tint, strong }) {
     )
 }
 
+// `month` is the monthly report's month, 'November', for the words. Its
+// overheads are typed once a month and fold the way a week's do, only a line
+// that changed or is new shown (his, 5 December 2026). Its `rows` are
+// monthDelivery's, one figure typed a platform for the month, where a week's
+// are deliveryRows' statements.
 export default function ReportProfitLoss({
-    section, figures, rows = [], statement, waiting, canEdit,
+    section, figures, rows = [], statement, waiting, canEdit, month = null,
     onSaveOverhead, onSaveDelivery, onAddOverhead, onRenameOverhead, onRemoveOverhead,
 }) {
     const [adding, setAdding] = useState(false)
@@ -356,7 +427,8 @@ export default function ReportProfitLoss({
     const legacy = rows.some(r => r.legacy)
 
     const net = figures.net
-    const gaps = figureGaps(figures)
+    const span = month ? 'month' : 'week'
+    const gaps = figureGaps(figures, span)
 
     return (
         <div>
@@ -366,9 +438,12 @@ export default function ReportProfitLoss({
             </p>
             {/* Said once, above the lines, because it is the one thing about
                 this section nobody would guess: the figure typed is not the
-                figure the week is charged. */}
+                figure the week is charged. A month's is. */}
             <p className="text-xs text-muted mb-2">
-                {legacy
+                {month
+                    ? `Type what each platform charged for ${month}, its commission and fees, from its statements
+                        or invoices for the month. The share beside it is of what it took in ${month}.`
+                    : legacy
                     ? 'The statement each platform sent, as it was entered when this report went out.'
                     : `Type each platform's statement as it came. The platforms bill Monday to Sunday, a day
                         behind our week, so each statement covers ${statement}. The share it kept over those
@@ -376,7 +451,15 @@ export default function ReportProfitLoss({
             </p>
 
             <div className="rounded-lg border border-border bg-white overflow-hidden">
-                {rows.map(row => (
+                {rows.map(row => (month ? (
+                    <MonthDeliveryLine
+                        key={row.platform.id}
+                        row={row}
+                        month={month}
+                        canEdit={canEdit}
+                        onSave={onSaveDelivery}
+                    />
+                ) : (
                     <DeliveryLine
                         key={row.platform.id}
                         row={row}
@@ -385,11 +468,13 @@ export default function ReportProfitLoss({
                         canEdit={canEdit}
                         onSave={onSaveDelivery}
                     />
-                ))}
+                )))}
 
                 {rows.length === 0 && (
                     <p className="px-3 py-3 text-sm text-muted">
-                        No online platforms are set up for this restaurant yet.
+                        {month
+                            ? `No online platform took anything in ${month}.`
+                            : 'No online platforms are set up for this restaurant yet.'}
                     </p>
                 )}
 
@@ -397,7 +482,7 @@ export default function ReportProfitLoss({
                     strong
                     tint="bg-app-bg"
                     label="Total"
-                    hint="The share beside it is of this week's net sales."
+                    hint={`The share beside it is of this ${span}'s net sales.`}
                     amount={figures.deliveryTotal}
                     share={net > 0 ? (figures.deliveryTotal / net) * 100 : null}
                 />
@@ -408,7 +493,11 @@ export default function ReportProfitLoss({
                 Fixed overhead
             </p>
             <p className="text-xs text-muted mb-2">
-                {firstTime
+                {month && firstTime
+                    ? `This is the first monthly report here, so every line is open. Type each from ${month}'s bills, 0 for any there was none of, and remove any that will never apply. From next month they carry and lock.`
+                    : month
+                    ? `Locked at what each was last month, and only a line that changed or is new is shown. The rest are folded under the lines the same as last month. Edit one to type ${month}'s bill.`
+                    : firstTime
                     ? 'Nothing has been set for this restaurant yet, so every line is open. Fill in what you know, and remove any that will never apply. From next week they carry and lock.'
                     : 'Locked at what each was last week, and only a line that changed or is new is shown. The rest are folded under the lines the same as last week. Edit one to change it, and it carries forward from then on.'}
             </p>
@@ -421,6 +510,7 @@ export default function ReportProfitLoss({
                         net={net}
                         canEdit={canEdit}
                         isNew={!firstTime && startsOpen(item)}
+                        span={span}
                         onSave={onSaveOverhead}
                         onRename={onRenameOverhead}
                         onRemove={onRemoveOverhead}
@@ -433,7 +523,8 @@ export default function ReportProfitLoss({
                 {sameOverheads.length > 0 && (
                     <details className="border-b border-border">
                         <summary className="cursor-pointer px-3 py-2.5 text-sm text-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">
-                            {sameOverheads.length} {sameOverheads.length === 1 ? 'line' : 'lines'} the same as last week
+                            {sameOverheads.length} {sameOverheads.length === 1 ? 'line' : 'lines'}
+                            {` the same as last ${span}`}
                         </summary>
                         <div className="border-t border-border">
                             {sameOverheads.map(item => (
@@ -458,7 +549,7 @@ export default function ReportProfitLoss({
                     strong
                     tint="bg-app-bg"
                     label="Total fixed overhead"
-                    hint={!firstTime && shownOverheads.length === 0 && overheads.length > 0 ? 'No change from last week' : null}
+                    hint={!firstTime && shownOverheads.length === 0 && overheads.length > 0 ? `No change from last ${span}` : null}
                     amount={standing}
                     share={net > 0 ? (standing / net) * 100 : null}
                 />

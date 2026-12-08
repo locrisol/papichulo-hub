@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { toISODate, todayISO, weekStartOf, weekDates, shortDate, dayLabel, dayList, fullDayLabel, dayNumber, addDays, monthStart, addMonths, monthLabel, monthName, fullDate, weekMonthLabel, weekNumber, weekRange , stampDate, stampDateTime, monthYearOf, clockTime, stampDay, WEEKDAY_NAMES, daysBetween } from '@/lib/dates'
+import { toISODate, todayISO, weekStartOf, weekDates, shortDate, dayLabel, dayList, fullDayLabel, dayNumber, addDays, monthStart, addMonths, monthLabel, monthName, fullDate, weekMonthLabel, weekNumber, weekRange , stampDate, stampDateTime, monthYearOf, clockTime, stampDay, WEEKDAY_NAMES, daysBetween, weekFromLink } from '@/lib/dates'
 
 describe('toISODate', () => {
     it('formats a date as YYYY-MM-DD', () => {
@@ -405,5 +405,20 @@ describe('daysBetween', () => {
     it('is null when a date is missing', () => {
         expect(daysBetween(null, '2026-09-27')).toBeNull()
         expect(daysBetween('2026-09-27', '')).toBeNull()
+    })
+})
+
+// A link from the Reports list to the week it is asking about.
+describe('weekFromLink', () => {
+    it('gives the Sunday of the date a link asks for', () => {
+        expect(weekFromLink('2026-11-29')).toBe('2026-11-29')
+        expect(weekFromLink('2026-12-01')).toBe('2026-11-29')
+    })
+
+    it('is null for nothing, or for something that is not a real date', () => {
+        expect(weekFromLink(null)).toBeNull()
+        expect(weekFromLink('')).toBeNull()
+        expect(weekFromLink('next week')).toBeNull()
+        expect(weekFromLink('2026-02-30')).toBeNull()
     })
 })

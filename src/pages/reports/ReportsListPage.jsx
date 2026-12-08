@@ -4,7 +4,7 @@ import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/context/auth'
 import { useRestaurant } from '@/context/restaurant'
 import { fmtMoney, num } from '@/lib/format'
-import { shortDate, addDays, weekNumber, weekRange } from '@/lib/dates'
+import { shortDate, addDays, weekNumber, weekRange, weekStartOf } from '@/lib/dates'
 import { friendlyError } from '@/lib/errors'
 import {
     tableCard, tableHeadRow, tableHeadCell, badge, secondaryButton, primaryButton, cardEdge, pageTitle,
@@ -21,7 +21,10 @@ import {
     mailMissing,
 } from '@/lib/weeklyReport'
 import { personWeek, unanswered, peopleFor } from '@/lib/timesheet'
-import { fourWeeksOf, monthlyWeeks, monthlyDates, FIRST_MONTHLY } from '@/lib/fourWeekReport'
+import {
+    monthOf, monthWords, monthsListed, monthReadiness, monthUnanswered, openingOverheads, ownerMonth,
+    MONTH_SECTIONS, MONTHLY, isMonthly,
+} from '@/lib/monthReport'
 import { can, RESTAURANT_CONFIG } from '@/lib/access'
 import ErrorBanner from '@/components/ui/ErrorBanner'
 
@@ -107,6 +110,17 @@ function blockedWords(readiness) {
     return blockedBy(readiness) === 'sales'
         ? missingWords(readiness.missing)
         : unansweredWords(readiness.unanswered)
+}
+
+// The week to open for what is in the way: the first day missing, or the
+// first day somebody's timesheet is asked about. The link carries it
+// (?week=), so the page opens on it rather than on this week or last.
+function firstGapWeek(readiness) {
+    const dates = blockedBy(readiness) === 'sales'
+        ? readiness.missing
+        : (readiness.unanswered || []).flatMap(w => [...(w.days || []), ...(w.changed || []), ...(w.open || [])])
+    const first = [...dates].sort()[0]
+    return first ? weekStartOf(first) : null
 }
 
 function BlockedBadge({ readiness }) {
@@ -210,74 +224,97 @@ function StateBadge({ report, isNew = false }) {
     )
 }
 
-// A monthly report on the list: its weeks, its dates, its net sales and the
-// button to open it, or, while its weeks are still being sent, how far it has
-// got. The same row on a phone and in the table, the way a week has one.
+// A monthly report on the list: its month, its dates, its net sales and its
+// button, or, before it is started, what is still missing from its days. The
+// same row on a phone and in the table, the way a week has one.
 function monthNet(month) {
     if (month.report?.status === 'published' && month.report.net != null) return num(month.report.net)
-    return month.report ? month.liveNet : null
+    return month.liveNet
 }
 
 // Open, or Continue on one reopened, the way a week's button reads.
 const monthButton = report => (report.status === 'draft' && report.send_count > 0 ? 'Continue' : 'Open')
 
-function MonthState({ month, isNew }) {
-    if (month.report) return <StateBadge report={month.report} isNew={isNew} />
-    return <span className={`${badge} bg-gray-100 text-gray-600`}>{month.sent} of 4 sent</span>
+function monthBlocked(month) {
+    return !month.report && !month.readiness.ready
 }
 
-function MonthCard({ month, isNew, onOpen }) {
-    const net = monthNet(month)
+function MonthState({ month, isNew }) {
+    if (monthBlocked(month)) return <BlockedBadge readiness={month.readiness} />
+    return <StateBadge report={month.report} isNew={isNew} />
+}
+
+// The one button a month offers: Open or Continue once it exists, the page
+// with the missing days while any are, and Start once all are in.
+function MonthAction({ month, canWrite, starting, onOpen, onStart, onGap, wide }) {
+    const width = wide ? 'w-full justify-center ' : ''
+    if (month.report) {
+        return <button onClick={onOpen} className={`${width}${secondaryButton}`}>{monthButton(month.report)}</button>
+    }
+    if (monthBlocked(month)) {
+        const toSales = blockedBy(month.readiness) === 'sales'
+        return (
+            <button onClick={onGap} className={`${width}${secondaryButton}`}>
+                {toSales ? 'Open Weekly sales' : 'Open the timesheet'}
+            </button>
+        )
+    }
+    if (!canWrite) return <span className="text-sm text-muted">Not written</span>
     return (
-        <div className={`${cardEdge} p-4 bg-white border-l-4 border-l-sidebar`}>
+        <button onClick={onStart} disabled={starting} className={`${wide ? 'w-full ' : ''}${primaryButton()}`}>
+            {starting ? 'Starting...' : 'Start'}
+        </button>
+    )
+}
+
+function MonthCard({ month, isNew, ...actions }) {
+    const net = monthNet(month)
+    const blocked = monthBlocked(month)
+    return (
+        <div className={`${cardEdge} p-4 ${blocked ? 'bg-accent-light/50' : 'bg-white'} border-l-4 border-l-sidebar`}>
             <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                     <p className="font-serif text-lg font-bold text-sidebar leading-tight">Monthly report</p>
                     <p className="text-sm text-muted mt-0.5">
-                        {monthlyWeeks(month.start)} &middot; {monthlyDates(month.start)}
+                        {month.month.label} &middot; {monthWords(month.start)}
                     </p>
                 </div>
                 <div className="flex-shrink-0"><MonthState month={month} isNew={isNew} /></div>
             </div>
-            {month.report ? (
-                <>
-                    {net != null && (
-                        <p className="mt-3 text-xl font-bold tabular-nums text-sidebar">
-                            {fmtMoney(net)}<span className="text-xs font-normal text-muted ml-2">net sales</span>
-                        </p>
-                    )}
-                    <div className="mt-3">
-                        <button onClick={onOpen} className={`w-full justify-center ${secondaryButton}`}>
-                            {monthButton(month.report)}
-                        </button>
-                    </div>
-                </>
-            ) : (
-                <p className="mt-2 text-sm text-muted">Made here once all four weeks are sent.</p>
+            {net > 0 && (
+                <p className="mt-3 text-xl font-bold tabular-nums text-sidebar">
+                    {fmtMoney(net)}<span className="text-xs font-normal text-muted ml-2">net sales</span>
+                </p>
             )}
+            {blocked && <p className="mt-2 text-sm text-accent-ink">{blockedWords(month.readiness)}</p>}
+            <div className="mt-3"><MonthAction month={month} wide {...actions} /></div>
         </div>
     )
 }
 
-function MonthRow({ month, isNew, onOpen }) {
+function MonthRow({ month, isNew, ...actions }) {
     const net = monthNet(month)
+    const blocked = monthBlocked(month)
     return (
-        <tr className="bg-app-bg">
-            <td className="px-5 py-3 whitespace-nowrap border-l-4 border-l-sidebar">
-                <span className="block font-bold text-sidebar">Monthly</span>
-                <span className="block text-xs text-muted">{monthlyWeeks(month.start)}</span>
-            </td>
-            <td className="px-5 py-3 text-sm text-gray-700 whitespace-nowrap">{monthlyDates(month.start)}</td>
-            <td className="px-5 py-3 text-sm text-right tabular-nums text-gray-700">
-                {net != null ? fmtMoney(net) : <span className="text-muted">&mdash;</span>}
-            </td>
-            <td className="px-5 py-3"><MonthState month={month} isNew={isNew} /></td>
-            <td className="px-5 py-3 text-right whitespace-nowrap">
-                {month.report
-                    ? <button onClick={onOpen} className={secondaryButton}>{monthButton(month.report)}</button>
-                    : <span className="text-sm text-muted">Once all four are sent</span>}
-            </td>
-        </tr>
+        <>
+            <tr className={blocked ? 'bg-accent-light/50' : 'bg-app-bg'}>
+                <td className="px-5 py-3 whitespace-nowrap border-l-4 border-l-sidebar">
+                    <span className="block font-bold text-sidebar">Monthly</span>
+                    <span className="block text-xs text-muted">{month.month.label}</span>
+                </td>
+                <td className="px-5 py-3 text-sm text-gray-700 whitespace-nowrap">{monthWords(month.start)}</td>
+                <td className="px-5 py-3 text-sm text-right tabular-nums text-gray-700">
+                    {net > 0 ? fmtMoney(net) : <span className="text-muted">&mdash;</span>}
+                </td>
+                <td className="px-5 py-3"><MonthState month={month} isNew={isNew} /></td>
+                <td className="px-5 py-3 text-right whitespace-nowrap"><MonthAction month={month} {...actions} /></td>
+            </tr>
+            {blocked && (
+                <tr className="bg-accent-light/50">
+                    <td colSpan={5} className="px-5 pb-3 text-sm text-accent-ink">{blockedWords(month.readiness)}</td>
+                </tr>
+            )}
+        </>
     )
 }
 
@@ -289,8 +326,8 @@ export default function ReportsListPage() {
     const canWrite = can(user, RESTAURANT_CONFIG)
 
     const [weeks, setWeeks] = useState([])
-    // The monthly reports (his, 13 November 2026), one a block of four weeks,
-    // each drawn just above the last of its weeks on the list.
+    // The monthly reports, a calendar month each (his, 1 December 2026), each
+    // drawn just above the newest of the weeks it owns on the list.
     const [months, setMonths] = useState(new Map())
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState('')
@@ -325,8 +362,12 @@ export default function ReportsListPage() {
         setError('')
 
         const wanted = reportableWeeks(WEEKS_SHOWN)
-        const from = wanted[wanted.length - 1]
-        const to = addDays(wanted[0], 6)
+        // The months beside those weeks, and their days: a month runs from
+        // its first touching Sunday to its last touching Saturday, which can
+        // reach past the weeks listed either way.
+        const listedMonths = monthsListed(wanted).map(monthOf)
+        const from = [wanted[wanted.length - 1], ...listedMonths.map(m => m.from)].sort()[0]
+        const to = [addDays(wanted[0], 6), ...listedMonths.map(m => m.to)].sort().reverse()[0]
 
         // Reads over a range, rather than one per week. Ten weeks is seventy
         // days and a handful of reports, small enough to sort out here and far
@@ -334,14 +375,13 @@ export default function ReportsListPage() {
         // the timesheet has been done: who is on the team, what they were
         // rostered, what the clock registered and who was away.
         const [reports, sales, tenders, team, entries, absences, shifts, labour, weekRows] = await Promise.all([
-            // The monthly reports too, from the first Sunday of the block the
-            // oldest listed week is in, so its monthly report is found. Only
+            // The monthly reports too, on the 1st of each month listed. Only
             // the net sales out of the figures, not the whole of them.
             supabase
                 .from('weekly_reports')
                 .select('id, week_start, weeks, status, published_at, send_count, sent_to, net:figures->>net')
                 .eq('restaurant_id', restaurantId)
-                .gte('week_start', fourWeeksOf(from)?.start || from),
+                .gte('week_start', from),
             supabase
                 .from('sales_records')
                 .select('sale_date, gross_sales, net_sales, tender_sales, is_closed')
@@ -409,21 +449,36 @@ export default function ReportsListPage() {
             .filter(l => l.came_from === 'archive')
             .map(l => l.entry_date))
 
-        // A week and its block's monthly report share a Sunday, so the two are
-        // kept apart: one a week, one a block.
+        // A week and a month can share a date (1 November 2026 is a Sunday
+        // and a 1st), so the two are kept apart: weeks 1 is a week, 4 a month.
         const weekly = (reports.data || []).filter(r => (r.weeks ?? 1) === 1)
         const byWeek = new Map(weekly.map(r => [r.week_start, r]))
-        setMonths(new Map(wanted.map(w => fourWeeksOf(w)?.start).filter(Boolean).map(start => {
-            const block = fourWeeksOf(start)
-            return [start, {
-                start,
-                report: (reports.data || []).find(r => r.weeks === 4 && r.week_start === start) || null,
-                sent: block.weeks.filter(w => byWeek.get(w)?.status === 'published').length,
-            }]
-        })))
         const imported = new Set((weekRows.data || [])
             .filter(w => w.imported_at)
             .map(w => w.week_start))
+
+        // Each month: its report if started, and if not, whether every one of
+        // its days is in and every timesheet question on them answered, the
+        // same rule a week has, so the month can be started.
+        setMonths(new Map(listedMonths.map(month => {
+            const days = (sales.data || []).filter(d => d.sale_date >= month.start && d.sale_date <= month.end)
+            const waiting = monthUnanswered({
+                month,
+                team: team.data || [],
+                entries: entries.data || [],
+                absences: absences.data || [],
+                shifts: shifts.data || [],
+                imported,
+                archived,
+            })
+            return [month.start, {
+                start: month.start,
+                month,
+                report: (reports.data || []).find(r => isMonthly(r) && r.week_start === month.start) || null,
+                readiness: monthReadiness(month, days, tenders.data || [], waiting),
+                liveNet: days.filter(d => !d.is_closed).reduce((t, d) => t + num(d.net_sales), 0),
+            }]
+        })))
 
         setWeeks(wanted.map(weekStart => {
             const weekEnd = addDays(weekStart, 6)
@@ -532,25 +587,85 @@ export default function ReportsListPage() {
         navigate(`/reports/${report.id}`)
     }
 
+    // Starting a month: the report on the 1st, its sections, and its overhead
+    // lines, carried from the month before or the office's sixteen, empty.
+    // All of it or none, the same as a week.
+    async function startMonth(start) {
+        setStarting(start)
+        setError('')
+
+        const { data: previous, error: pErr } = await supabase
+            .from('weekly_reports')
+            .select('id, week_start, report_sections(id, key, title, sort_order, report_items(*))')
+            .eq('restaurant_id', restaurantId)
+            .eq('weeks', MONTHLY)
+            .lt('week_start', start)
+            .order('week_start', { ascending: false })
+            .limit(1)
+            .maybeSingle()
+        if (pErr) { setError(friendlyError(pErr)); setStarting(null); return }
+        const before = previous
+            ? { ...previous, sections: (previous.report_sections || []).slice().sort((a, b) => a.sort_order - b.sort_order) }
+            : null
+
+        const { data: report, error: rErr } = await supabase
+            .from('weekly_reports')
+            .insert({ restaurant_id: restaurantId, week_start: start, weeks: MONTHLY, created_by: user.id })
+            .select()
+            .single()
+        if (rErr) { setError(friendlyError(rErr)); setStarting(null); return }
+
+        async function giveUp(err) {
+            await supabase.from('weekly_reports').delete().eq('id', report.id)
+            setError(friendlyError(err))
+            setStarting(null)
+        }
+
+        // The month before's sections, so one he added or renamed keeps
+        // going, or the four a monthly report starts with.
+        const wanted = before?.sections?.length
+            ? before.sections.map(sec => ({ key: sec.key, title: sec.title }))
+            : MONTH_SECTIONS
+        const { data: sections, error: sErr } = await supabase
+            .from('report_sections')
+            .insert(wanted.map((sec, i) => ({ report_id: report.id, key: sec.key, title: sec.title, sort_order: i })))
+            .select()
+        if (sErr) return giveUp(sErr)
+
+        const pl = sections.find(sec => sec.key === 'profit_loss')
+        if (pl) {
+            const items = openingOverheads(before).map(i => ({ ...i, section_id: pl.id }))
+            if (items.length) {
+                const { error: iErr } = await supabase.from('report_items').insert(items, { defaultToNull: false })
+                if (iErr) return giveUp(iErr)
+            }
+        }
+
+        navigate(`/reports/${report.id}`)
+    }
+
     if (!restaurantId) return null
 
-    // The list as drawn: each week, and above the newest of a block's weeks its
-    // monthly report, or the row saying it is on its way. Before 1 November a
-    // block only shows once its report exists (October, made by hand).
+    // The list as drawn: each week, and above the newest of the weeks a month
+    // owns, that month's report or the row saying what it still needs.
     const listed = []
     const placed = new Set()
     for (const week of weeks) {
-        const month = months.get(fourWeeksOf(week.weekStart)?.start)
+        const month = months.get(ownerMonth(week.weekStart))
         if (month && !placed.has(month.start)) {
             placed.add(month.start)
-            // A draft's net sales are its four weeks' added up, the same
-            // figures as the rows under it, while all four are on the list.
-            const four = weeks.filter(w => fourWeeksOf(w.weekStart)?.start === month.start)
-            const liveNet = four.length === 4 ? four.reduce((t, w) => t + w.net, 0) : null
-            if (month.report || month.start >= FIRST_MONTHLY) listed.push({ month: { ...month, liveNet } })
+            listed.push({ month })
         }
         listed.push({ week })
     }
+    const monthActions = month => ({
+        canWrite,
+        starting: starting === month.start,
+        onOpen: () => navigate(`/reports/${month.report.id}`),
+        onStart: () => startMonth(month.start),
+        onGap: () => navigate(`${blockedBy(month.readiness) === 'sales' ? '/sales/weekly' : '/costs/timesheet'}`
+            + `?week=${firstGapWeek(month.readiness)}`),
+    })
 
     return (
         <div className="space-y-4">
@@ -559,7 +674,7 @@ export default function ReportsListPage() {
                     <h2 className={pageTitle}>Reports</h2>
                     <p className={pageSubtitle}>
                         One report a week, written from the figures already in the Hub, and a monthly report
-                        adding up every four weeks.
+                        for each calendar month.
                     </p>
                 </div>
                 <button onClick={load} className={secondaryButton} disabled={loading}>
@@ -588,7 +703,7 @@ export default function ReportsListPage() {
                                 key={`m${month.start}`}
                                 month={month}
                                 isNew={isNew(month.report)}
-                                onOpen={() => navigate(`/reports/${month.report.id}`)}
+                                {...monthActions(month)}
                             />
                         )
                     }
@@ -645,8 +760,8 @@ export default function ReportsListPage() {
                                     starting={starting === week.weekStart}
                                     onOpen={() => navigate(`/reports/${week.report.id}`)}
                                     onStart={() => start(week.weekStart)}
-                                    onSales={() => navigate('/sales/weekly')}
-                                    onTimesheet={() => navigate('/costs/timesheet')}
+                                    onSales={() => navigate(`/sales/weekly?week=${firstGapWeek(week.readiness)}`)}
+                                    onTimesheet={() => navigate(`/costs/timesheet?week=${firstGapWeek(week.readiness)}`)}
                                 />
                             </div>
                         </div>
@@ -673,7 +788,7 @@ export default function ReportsListPage() {
                                         key={`m${month.start}`}
                                         month={month}
                                         isNew={isNew(month.report)}
-                                        onOpen={() => navigate(`/reports/${month.report.id}`)}
+                                        {...monthActions(month)}
                                     />
                                 )
                             }
@@ -706,8 +821,8 @@ export default function ReportsListPage() {
                                                 starting={starting === week.weekStart}
                                                 onOpen={() => navigate(`/reports/${week.report.id}`)}
                                                 onStart={() => start(week.weekStart)}
-                                                onSales={() => navigate('/sales/weekly')}
-                                    onTimesheet={() => navigate('/costs/timesheet')}
+                                                onSales={() => navigate(`/sales/weekly?week=${firstGapWeek(week.readiness)}`)}
+                                                onTimesheet={() => navigate(`/costs/timesheet?week=${firstGapWeek(week.readiness)}`)}
                                             />
                                         </td>
                                     </tr>
@@ -740,7 +855,7 @@ export default function ReportsListPage() {
 
             <p className="text-sm text-muted px-1">
                 {canWrite
-                    ? 'A week can be started once every day has been entered or marked closed, and every rostered shift has times, time off or a comment on the timesheet. A day that does not match the till is shown, but does not stop the week being started. Once all four weeks of a block are sent, a monthly report adding them up appears here as a draft, for comments before it is sent. It is never sent on its own.'
+                    ? 'A week can be started once every day has been entered or marked closed, and every rostered shift has times, time off or a comment on the timesheet. A day that does not match the till is shown, but does not stop the week being started. Each calendar month appears here on the 1st of the next, and can be started the same way once every one of its days is in.'
                     : 'Reports are written by the store manager. This is the same list they see, so you can open any week here instead of searching your email.'}
             </p>
         </div>
