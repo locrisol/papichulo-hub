@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, waitFor, fireEvent } from '@testing-library/react'
+import { screen, waitFor, fireEvent, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { mockSupabase, renderWithRouter, tableOf, makeQuery, A_RESTAURANT, A_MANAGER } from '@/test/helpers'
+import { mockSupabase, renderWithRouter, tableOf, makeQuery, heldQuery, A_RESTAURANT, A_MANAGER } from '@/test/helpers'
 import { todayISO, weekStartOf, addDays } from '@/lib/dates'
 import { NEARBY_FAILED } from '@/lib/nearby'
 
@@ -68,7 +68,7 @@ describe('events nearby that could not be read', () => {
 })
 
 // What each role is offered in the bar above the week.
-const SETTINGS = ['Opening hours', 'Break rules', 'Roster rules', 'Every week']
+const SETTINGS = ['Opening hours', 'Special days', 'Break rules', 'Roster rules', 'Every week']
 
 describe('how the restaurant is set up, from the roster', () => {
     it('is offered to a store manager', async () => {
@@ -79,9 +79,8 @@ describe('how the restaurant is set up, from the roster', () => {
         }
     })
 
-    // Only a store manager or a super admin can change the restaurant row, so
-    // each of these saved nothing for an owner and said the setting could not
-    // be found.
+    // These are the restaurant's settings, for the people who get Restaurant
+    // settings. An owner builds the week but does not set the restaurant up.
     it('is not offered to an owner, who still builds the week', async () => {
         me.role = 'owner'
         renderWithRouter(<RosterPage />)
@@ -89,6 +88,68 @@ describe('how the restaurant is set up, from the roster', () => {
         expect(screen.getByRole('button', { name: 'Time off' })).toBeInTheDocument()
         for (const name of SETTINGS) {
             expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+        }
+    })
+})
+
+describe('special days, from the roster', () => {
+    // Closing a day in the dialog has to show in the week behind it at once,
+    // and without the grid giving way to Loading.
+    it('shows a day just closed in the week, read again quietly', async () => {
+        const closed = { id: 'n1', restaurant_id: 'r1', note_date: todayISO(), is_closed: true, opens_at: null, closes_at: null }
+        const wasTables = tables.day_notes
+        try {
+            tables.day_notes = []
+            const original = db.from
+            // The roster's next read of the people, held once the day is
+            // written, so the week can be looked at while it is still loading.
+            // Only the roster reads this table.
+            let hold = null
+            let held = null
+            db.from = vi.fn(table => {
+                if (table === 'employees' && hold) {
+                    held = hold
+                    hold = null
+                    return held.chain
+                }
+                const query = original(table)
+                if (table === 'day_notes') {
+                    query.upsert = vi.fn(() => {
+                        tables.day_notes = [closed]
+                        hold = heldQuery({ data: tables.employees, error: null })
+                        return query
+                    })
+                }
+                return query
+            })
+            const notesReads = () => db.from.mock.calls.filter(([t]) => t === 'day_notes').length
+
+            renderWithRouter(<RosterPage />)
+            fireEvent.click(await screen.findByRole('button', { name: 'Special days' }))
+            const dialog = await screen.findByRole('dialog', { name: 'Special days' })
+            await waitFor(() => expect(within(dialog).queryByText('Loading...')).not.toBeInTheDocument())
+            expect(screen.queryByText('Closed')).not.toBeInTheDocument()
+
+            const before = notesReads()
+            fireEvent.change(within(dialog).getByLabelText('First day'), { target: { value: todayISO() } })
+            fireEvent.click(within(dialog).getByRole('button', { name: 'Closed all day' }))
+            fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }))
+
+            // The save writes the day, the dialog reads its own list again, and
+            // the roster reads the week. Without the roster's read it stops at two.
+            await waitFor(() => expect(notesReads()).toBeGreaterThanOrEqual(before + 3))
+
+            // The roster's read is on its way. Quiet means the week stays put
+            // meanwhile rather than giving way to Loading.
+            await waitFor(() => expect(held).not.toBeNull())
+            expect(screen.queryByText('Loading...')).not.toBeInTheDocument()
+            expect(screen.getByText('Ana')).toBeInTheDocument()
+
+            held.release()
+            fireEvent.click(within(dialog).getByRole('button', { name: 'Done' }))
+            expect(await screen.findByText('Closed')).toBeInTheDocument()
+        } finally {
+            tables.day_notes = wasTables
         }
     })
 })
