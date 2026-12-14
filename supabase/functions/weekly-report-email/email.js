@@ -2119,7 +2119,11 @@ export function reportEmail({
     const known = {
         sales_costs: s => salesAndCosts(s, f, charts),
         profit_loss: s => profitAndLoss(s, f, charts),
-        prices_suppliers: s => pricesSection(s, f),
+        // The spend chart sits at the foot of the prices (14 December 2026). A
+        // report sent before it has no picture for it, and chart() leaves a
+        // missing one out.
+        prices_suppliers: s => pricesSection(s, f)
+            + chart(charts.suppliers, 'Spent with each supplier, week by week.'),
         online_sales: s => platformSection(s, f, charts, 'online_platform', 'online'),
         // The bucket is called catering in the database. The report calls it
         // corporate, which is what people say out loud.

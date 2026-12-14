@@ -253,8 +253,8 @@ export function reportFigures({ days = [], spend = [], labour = [], overheads = 
         // from what it came to. A claim does not count here: it comes off a
         // week, it never puts anything into one, and a week with nothing but a
         // claim on it is still a week with no invoices in it.
-        foodEntries: onPaper(spend, FOOD).length,
-        packagingEntries: onPaper(spend, PACKAGING).length,
+        foodEntries: entriesOn(spend, FOOD),
+        packagingEntries: entriesOn(spend, PACKAGING),
     }
 }
 
@@ -286,6 +286,17 @@ export function sharesFrom(t) {
 // happened in, and a claim is not evidence that anything was bought.
 function onPaper(spend, cats) {
     return (spend || []).filter(r => cats.includes(r.category) && r.came_from !== 'claim')
+}
+
+// How many entries those are. The view has a row per supplier on a category
+// and day since 019, where it had one, so the lines are counted a day and a
+// category at a time as they always were; a header is one invoice and counts
+// as itself. A count that moved with the number of suppliers would be frozen
+// into the report differently for the same week.
+function entriesOn(spend, cats) {
+    const rows = onPaper(spend, cats)
+    const lines = new Set(rows.filter(r => r.came_from === 'lines').map(r => `${r.cost_date}|${r.category}`))
+    return lines.size + rows.filter(r => r.came_from !== 'lines').length
 }
 
 // What is missing before this week can be believed.

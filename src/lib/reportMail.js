@@ -23,7 +23,7 @@ const BUCKET = 'report-charts'
 // own into a mail that goes out under our name.
 const origin = typeof window === 'undefined' ? '' : window.location.origin
 
-// Draw the five and upload them.
+// Draw the six and upload them.
 //
 // The path begins with the report's id, which is what the storage rule checks:
 // a manager cannot write a picture into another restaurant's report even by
@@ -37,8 +37,8 @@ const origin = typeof window === 'undefined' ? '' : window.location.origin
 //
 // A chart with nothing to draw is left out rather than uploaded blank, and the
 // mail leaves the picture out to match.
-export async function uploadCharts({ reportId, rows, onlinePlatforms, corporatePlatforms, deliveryTarget = null, test = false }) {
-    const specs = chartSpecs({ onlinePlatforms, corporatePlatforms, deliveryTarget })
+export async function uploadCharts({ reportId, rows, onlinePlatforms, corporatePlatforms, deliveryTarget = null, suppliers = [], test = false }) {
+    const specs = chartSpecs({ onlinePlatforms, corporatePlatforms, deliveryTarget, suppliers })
     const urls = {}
     const stamp = Date.now()
 
@@ -48,6 +48,8 @@ export async function uploadCharts({ reportId, rows, onlinePlatforms, corporateP
 
         // A platform chart with no platforms has no series worth drawing.
         if (spec.platforms && spec.platforms.length === 0) continue
+        // Likewise a supplier chart in a year with no invoices.
+        if (spec.suppliers && spec.suppliers.length === 0) continue
 
         let blob
         try {
@@ -55,6 +57,7 @@ export async function uploadCharts({ reportId, rows, onlinePlatforms, corporateP
                 rows,
                 series: spec.series,
                 stacked: spec.stacked,
+                bars: spec.bars,
                 shareOf: spec.shareOf,
                 format: spec.format,
                 formatAxis: spec.formatAxis,

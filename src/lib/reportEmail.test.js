@@ -2129,6 +2129,16 @@ describe('a heavy week', () => {
         expect(shopped.html.length).toBeLessThan(75000)
     })
 
+    it('stays under the size Gmail cuts off at with the spent with each supplier picture as well', () => {
+        const full = reportEmail({
+            ...base, sections: heavySections, figures: { ...figures, prices, cleaning },
+            charts: { ...base.charts, suppliers: 'https://x.test/suppliers.png' },
+        })
+        expect(full.html).toContain('x.test/suppliers.png')
+        expect(full.html.length - mail.html.length).toBeLessThan(1500)
+        expect(full.html.length).toBeLessThan(75000)
+    })
+
     it('stays well under the size Gmail cuts off at', () => {
         // Found the heavy parts before saying anything about the size.
         expect(mail.html).toContain('Checklist 7')
@@ -2995,5 +3005,34 @@ describe('another supplier in the mail', () => {
         const listed = send({ ...week, offList: off, totals: { ...week.totals, offList: -8, offListCount: 1 } })
         expect(listed.html).toContain('€56.00 this week, from Conaty, -12.5% a unit against the list')
         expect(listed.text).toContain("Santa Maria 12'' wraps, €56.00, from Conaty, -€8.00 against the list")
+    })
+})
+
+// Spent with each supplier, the picture at the foot of the prices (14 December
+// 2026). A report sent before it has no picture for it.
+describe('the spent with each supplier picture', () => {
+    const withPrices = [...sections, { key: 'prices_suppliers', title: 'Prices and suppliers', sort_order: 2, items: [] }]
+    const url = 'https://x.test/suppliers.png'
+
+    it('comes after the prices heading, and only once', () => {
+        const mail = reportEmail({ ...base, sections: withPrices, charts: { ...base.charts, suppliers: url } })
+        expect(mail.html.split(url).length - 1).toBe(1)
+        expect(mail.html.indexOf(url)).toBeGreaterThan(mail.html.indexOf('Prices and suppliers'))
+        expect(mail.html).toContain('Spent with each supplier, week by week.')
+        expect(mail.html).not.toContain('—')
+    })
+
+    it('is left out of a report that was frozen without one, and the rest is as it was', () => {
+        const old = reportEmail({ ...base, sections: withPrices })
+        const frozen = reportEmail({ ...base, sections: withPrices, charts: { ...base.charts } })
+        expect(old.html).not.toContain('Spent with each supplier')
+        expect(frozen.html).toBe(old.html)
+    })
+
+    it('adds no more than one picture box, and nothing wider than the mail', () => {
+        const before = reportEmail({ ...base, sections: withPrices })
+        const after = reportEmail({ ...base, sections: withPrices, charts: { ...base.charts, suppliers: url } })
+        expect(after.html.length - before.html.length).toBeLessThan(1500)
+        expect(after.html).not.toMatch(/width:\s*(7[7-9]\d|[89]\d\d)px/)
     })
 })

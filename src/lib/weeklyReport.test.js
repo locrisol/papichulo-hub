@@ -873,3 +873,37 @@ describe('refund claims', () => {
             .toEqual(['Deliveroo: add its refunds, or press No refunds.'])
     })
 })
+
+// 019 added supplier_id to the cost view, so a category on a day two suppliers
+// delivered on is two rows where it was one. The report only asks of those rows
+// how much and whether there are any, and neither answer moves.
+describe('the cost view with a supplier on every row', () => {
+    const lines = (cat, amount, supplier, came_from = 'lines') =>
+        ({ cost_date: '2026-12-01', category: cat, amount, came_from, supplier_id: supplier })
+
+    const oneRow = [lines('food', 1400, null), lines('packaging', 210, null), lines('cleaning', 60, null)]
+    const split = [
+        lines('food', 1000, 's1'), lines('food', 400, 's2'),
+        lines('packaging', 110, 's1'), lines('packaging', 100, 's3'),
+        lines('cleaning', 60, 's3'),
+    ]
+
+    it('gives the same figures when a category-day has two suppliers', () => {
+        const a = reportFigures({ spend: oneRow })
+        const b = reportFigures({ spend: split })
+        expect(b).toEqual(a)
+        expect(b.foodEntries).toBeGreaterThan(0)
+    })
+
+    it('still says nothing was bought when only claims are on the week', () => {
+        const claims = [lines('food', -20, 's1', 'claim'), lines('food', -30, 's2', 'claim')]
+        const f = reportFigures({ spend: claims })
+        expect(f.foodEntries).toBe(0)
+        expect(f.packagingEntries).toBe(0)
+        expect(f.food).toBe(-50)
+    })
+
+    it('still says nothing was bought on a week with no rows', () => {
+        expect(reportFigures({ spend: [] }).foodEntries).toBe(0)
+    })
+})
