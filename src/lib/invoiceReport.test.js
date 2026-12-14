@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { READERS } from '@/lib/invoiceImport'
 import { addDays } from '@/lib/dates'
 import {
     deliveriesFrom, priceMoves, switchesIn, usualSuggestions, recipeGaps, cameBack, stillOwed,
@@ -1527,5 +1528,43 @@ describe('our usual shop', () => {
 
     it('is nothing with nothing read line by line', () => {
         expect(usualShop([], { weekEnd: END }).groups).toEqual([])
+    })
+})
+
+// Henderson prints a price per tin on a loose line, so a case of six at 97.51
+// is 97.50 when bought by the tin. The same price twice, not a new one.
+describe('a case price multiplied up from a price per item', () => {
+    // A supplier that prices loose lines per item, which only a reader says.
+    const reader = { format: 'tins', supplier: /\btins co\b/i, pricesLooseByItem: true }
+    beforeAll(() => { READERS.push(reader) })
+    afterAll(() => { READERS.splice(READERS.indexOf(reader), 1) })
+    const by = (name, l) => ({ ...l, invoices: { ...l.invoices, suppliers: { name } } })
+    const TINS = { id: 'jal', name: 'Jalapenos', unit: 'Units' }
+    const tins = (date, over) => by('Tins Co', line({
+        code: '000098', product: TINS, date, perCase: 97.51, units: 6, pack: '6X2.5 KG', ...over,
+    }))
+
+    it('is not a price move when the tins come to the same case price', () => {
+        const all = deliveriesFrom([tins('2026-09-10'), tins('2026-09-16', { perCase: 97.5, cases: 0, loose: 3 })])
+        expect(priceMoves(all, WEEK)).toEqual([])
+    })
+
+    it('is a price move when it is out by more than the tins can explain', () => {
+        const all = deliveriesFrom([tins('2026-09-10'), tins('2026-09-16', { perCase: 97.62, cases: 0, loose: 3 })])
+        expect(priceMoves(all, WEEK)).toHaveLength(1)
+    })
+
+    // Sysco prints the case price as it is: nothing is forgiven.
+    it('is a price move for a Sysco loose line a few cents out', () => {
+        const oil = (date, over) => by('Sysco Ireland', line({
+            code: '555001', product: TINS, date, perCase: 24, units: 12, pack: '12X1 LTR', ...over,
+        }))
+        const all = deliveriesFrom([oil('2026-09-10'), oil('2026-09-16', { perCase: 24.05, cases: 0, loose: 3 })])
+        expect(priceMoves(all, WEEK)).toHaveLength(1)
+    })
+
+    it('is a price move when a whole case is a cent out, as it always was', () => {
+        const all = deliveriesFrom([tins('2026-09-10'), tins('2026-09-16', { perCase: 97.5 })])
+        expect(priceMoves(all, WEEK)).toHaveLength(1)
     })
 })

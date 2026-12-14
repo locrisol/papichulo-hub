@@ -5,6 +5,7 @@ import {
     linePayload, invoicePayload, documentBlocks, storedLine,
     fillInPlan, fillInPayload, fillInClaim, creditOnHandEntry, documentTotal, lineCost, typedAgain,
     samePrice, packReadings, unitsForPack, byPieceWeight, sameMeasure, unitsPatch,
+    placeBlocks, creditedInvoice, supplierFor, formatOf, pricesLooseByItem,
 } from '@/lib/invoiceImport'
 
 const SUPPLIER = { id: 's1', name: 'Test Supplier', category: 'food' }
@@ -1121,5 +1122,222 @@ describe('a credit for an invoice typed in by hand', () => {
         expect(creditOnHandEntry({ ...credit, kind: 'invoice' }, { held: [typedNet] })).toBeNull()
         const weekEarlier = { ...typedNet, invoice_date: '2026-08-20' }
         expect(creditOnHandEntry(credit, { held: [weekEarlier] })).toBeNull()
+    })
+})
+
+describe('a reader with no case total', () => {
+    const base = {
+        number: 'T21351', date: '2026-11-27', lines: [line()],
+        checks: { values: { ok: true }, ok: true },
+    }
+
+    it('is not blocked for having no case check', () => {
+        expect(documentBlocks(base)).toEqual([])
+    })
+
+    it('is still blocked by a case check that fails', () => {
+        const out = documentBlocks({ ...base, checks: { ...base.checks, cases: { ok: false, got: 5, expected: 6 } } })
+        expect(out[0]).toContain('cases')
+    })
+
+    it('says the line when quantity times price is not the value', () => {
+        const bad = { line_no: 3, code: '000098', qty: 3, price: 16.25, value: 48.7 }
+        const out = documentBlocks({ ...base, checks: { ...base.checks, lines: { ok: false, bad: [bad] } } })
+        expect(out).toEqual([
+            'Line 3, 000098: 3 at €16.25 is €48.75, not the €48.70 printed, so a figure on it was not read.',
+        ])
+    })
+
+    it('lets quantity times price through when it holds', () => {
+        expect(documentBlocks({ ...base, checks: { ...base.checks, lines: { ok: true, bad: [] } } })).toEqual([])
+    })
+})
+
+describe('a case price multiplied up from a price per item', () => {
+    // Henderson's tins: 16.25 each, six to a case, a case at 97.51 on the list.
+    const was = { price_per_case: 97.51, units_per_case: 6, price_per_unit: 16.2517 }
+
+    it('is the same price when it is out by the half cents of the items', () => {
+        expect(samePrice({ perCase: 97.5, units: 6, items: 6 }, was)).toBe(true)
+        expect(samePrice({ perCase: 97.5, units: 6 }, was)).toBe(false)
+    })
+
+    it('is still a new price when it is out by more than that', () => {
+        expect(samePrice({ perCase: 97.62, units: 6, items: 6 }, was)).toBe(false)
+    })
+
+    // One tin at 16.25: six at 97.62 is 16.27 a tin, which the allowance for
+    // six tins must not be spread over a single one to forgive.
+    it('is judged per tin against a row that holds one item', () => {
+        const oneTin = { price_per_case: 16.25, units_per_case: 1, price_per_unit: 16.25 }
+        expect(samePrice({ perCase: 97.62, units: 6, items: 6 }, oneTin)).toBe(false)
+        expect(samePrice({ perCase: 97.5, units: 6, items: 6 }, oneTin)).toBe(true)
+    })
+
+    it('is read that way for a line bought loose only, and not for a whole case', () => {
+        const tins = { id: 'j', name: 'Jalapenos', section: 'Dry', unit: 'Units' }
+        const row = price({
+            id: 'pj', products: tins, supplier_code: '000098', price_per_case: 97.51,
+            units_per_case: 6, price_per_unit: 16.2517,
+        })
+        const bought = over => matchLines({
+            lines: [line({ code: '000098', pack_size: '6X2.5 KG', pack: null, price_per_case: 97.5, items: 6, ...over })],
+            codes: [], prices: [row],
+        })[0].pile
+        expect(bought({ cases: 0, units: 3 })).toBe('unchanged')
+        expect(bought({ cases: 1, units: 0, items: undefined })).toBe('price_changed')
+    })
+})
+
+// Sysco prints the case price as it is, so loose lines are never forgiven a
+// few half cents: 24.05 against 24.00 is a new price.
+describe('a Sysco loose line', () => {
+    it('is still a price change a few cents out', () => {
+        const row = price({
+            id: 'pl', products: { id: 'l', name: 'Oil', section: 'Dry', unit: 'Litre' }, supplier_code: '555001',
+            price_per_case: 24, units_per_case: 12, price_per_unit: 2,
+        })
+        const loose = matchLines({
+            lines: [line({ code: '555001', pack_size: '12X1 LTR', pack: null, cases: 0, units: 3, price_per_case: 24.05 })],
+            codes: [], prices: [row],
+        })
+        expect(loose[0].pile).toBe('price_changed')
+    })
+
+    it('is not read per item by name', () => {
+        expect(pricesLooseByItem('Sysco Ireland')).toBe(false)
+        expect(pricesLooseByItem('Somebody Else')).toBe(false)
+    })
+})
+
+describe('a number that comes round again', () => {
+    const doc = { number: '153603', date: '2027-12-02', goodsTotal: 50 }
+    const old = { id: 'i1', invoice_number: '153603', invoice_date: '2026-08-28' }
+
+    it('is not the document held when that was dated long before', () => {
+        const place = placeDocument(doc, [old])
+        expect(place).toMatchObject({ what: 'number_reused', date: '2026-08-28' })
+        expect(placeBlocks(place)[0]).toContain('This number was used before, on')
+        expect(placeBlocks(place)[0]).toContain('2026')
+    })
+
+    it('is the document held when it is dated within about four months', () => {
+        expect(placeDocument({ ...doc, date: '2026-10-20' }, [old]).what).toBe('already_here')
+    })
+
+    it('says nothing for the other places', () => {
+        expect(placeBlocks({ what: 'new' })).toEqual([])
+    })
+})
+
+describe('the supplier a format belongs to', () => {
+    const suppliers = [{ id: 'a', name: 'Cullen' }, { id: 'b', name: 'Sysco Ireland' }]
+
+    it('goes from the format to the supplier and back', () => {
+        expect(supplierFor('sysco', suppliers).id).toBe('b')
+        expect(supplierFor('nothing', suppliers)).toBeNull()
+        expect(formatOf(suppliers[1])).toBe('sysco')
+        expect(formatOf(suppliers[0])).toBeNull()
+    })
+})
+
+describe('filling in puts the week on the paper\'s date', () => {
+    it('moves the week with the day', () => {
+        // 2026-12-06 is a Sunday, so the day before is the week before.
+        expect(fillInPayload({ number: '1', kind: 'invoice', date: '2026-12-05', goodsTotal: 5 }, {}).week_start).toBe('2026-11-29')
+        expect(fillInPayload({ number: '1', kind: 'invoice', date: '2026-12-06', goodsTotal: 5 }, {}).week_start).toBe('2026-12-06')
+    })
+
+    it('puts the week back as typed when it is undone', () => {
+        expect(typedAgain({ invoice_date: '2026-12-05', week_start: '2026-12-06' }).week_start).toBe('2026-12-06')
+    })
+})
+
+describe('which invoice a credit that names only its order is for', () => {
+    // Conaty's T1083: the order WEB-271033 is on four invoices, one carries it.
+    const credit = {
+        kind: 'credit', number: 'T1083', order: 'WEB-271033', date: '2026-12-03',
+        lines: [{ code: '04120078' }],
+    }
+    const invoice = (number, order, codes, date = '2026-12-01') => ({
+        kind: 'invoice', number, order, date, lines: codes.map(code => ({ code })),
+    })
+
+    it('is found in the batch', () => {
+        const batch = [
+            invoice('T26661', 'WEB-271033', ['04120078', '04120079']),
+            invoice('T26662', 'WEB-271033', ['04120079']),
+            invoice('T26663', 'WEB-999', ['04120078']),
+        ]
+        expect(creditedInvoice(credit, { batch })).toBe('T26661')
+    })
+
+    it('is found among held invoices when the batch has none', () => {
+        const recent = [
+            { number: 'T26661', date: '2026-12-01', order: 'WEB-271033', codes: ['04120078'] },
+            { number: 'T26662', date: '2026-12-01', order: 'WEB-271033', codes: ['04120079'] },
+        ]
+        expect(creditedInvoice(credit, { batch: [], recent })).toBe('T26661')
+    })
+
+    it('is nothing when two carry every code', () => {
+        const batch = [invoice('T1', 'WEB-271033', ['04120078']), invoice('T2', 'WEB-271033', ['04120078'])]
+        expect(creditedInvoice(credit, { batch })).toBeNull()
+        const recent = batch.map(d => ({ number: d.number, date: d.date, order: d.order, codes: ['04120078'] }))
+        expect(creditedInvoice(credit, { recent })).toBeNull()
+    })
+
+    it('is nothing when none carries the codes, or one is too old or too late', () => {
+        expect(creditedInvoice(credit, { batch: [invoice('T1', 'WEB-271033', ['other'])] })).toBeNull()
+        const held = over => [{ number: 'T1', date: '2026-12-01', order: 'WEB-271033', codes: ['04120078'], ...over }]
+        expect(creditedInvoice(credit, { recent: held({ date: '2026-11-10' }) })).toBeNull()
+        expect(creditedInvoice(credit, { recent: held({ date: '2026-12-04' }) })).toBeNull()
+        expect(creditedInvoice(credit, { recent: held({}) })).toBe('T1')
+    })
+
+    it('matches on the coded lines when another line has no code', () => {
+        const batch = [invoice('T1', 'WEB-271033', ['04120078'])]
+        const mixed = { ...credit, lines: [{ code: '04120078' }, { code: null }, {}] }
+        expect(creditedInvoice(mixed, { batch })).toBe('T1')
+    })
+
+    it('needs a credit with an order and codes', () => {
+        const batch = [invoice('T1', 'WEB-271033', ['04120078'])]
+        expect(creditedInvoice({ ...credit, order: null }, { batch })).toBeNull()
+        expect(creditedInvoice({ ...credit, lines: [] }, { batch })).toBeNull()
+        expect(creditedInvoice({ ...credit, kind: 'invoice' }, { batch })).toBeNull()
+    })
+})
+
+describe('a credit that names an order and no invoice', () => {
+    // Its invoice may be one typed in by hand, which has no number to be found
+    // by, so only the day can say, and it asks rather than decides.
+    const credit = { kind: 'credit', number: 'T1083', order: 'WEB-271033', date: '2026-12-03', goodsTotal: -28.36 }
+    const typed = { id: 'h1', invoice_number: null, invoice_date: '2026-12-01', total_amount: 100 }
+
+    it('asks when something was typed in around then', () => {
+        expect(creditOnHandEntry(credit, { held: [typed] }))
+            .toMatchObject({ sure: false, invoiceNumber: null, typed: { id: 'h1' } })
+    })
+
+    it('says nothing with nothing typed in, or with no order either', () => {
+        expect(creditOnHandEntry(credit, { held: [] })).toBeNull()
+        expect(creditOnHandEntry({ ...credit, order: null }, { held: [typed] })).toBeNull()
+    })
+})
+
+describe('a credit the pasted list holds with no invoice named', () => {
+    // The list's row for the credit carries an order, not the invoice, so the
+    // invoice the paper or the resolver found is what the check goes by.
+    const credit = { kind: 'credit', number: 'T1083', orderReference: 'T26661', date: '2026-12-03', goodsTotal: -28.36 }
+    const typedNet = { id: 'h1', invoice_number: null, invoice_date: '2026-12-01', total_amount: 100 }
+    const listed = [
+        { document_id: 'T26661', order_reference: 'WEB-271033', document_date: '2026-12-01', document_type: 'invoice', value: 128.36 },
+        { document_id: 'T1083', order_reference: 'WEB-271033', document_date: '2026-12-03', document_type: 'credit', value: -28.36 },
+    ]
+
+    it('is held back when the invoice was typed net of it', () => {
+        expect(creditOnHandEntry(credit, { held: [typedNet], documents: listed }))
+            .toMatchObject({ sure: true, invoiceNumber: 'T26661', typed: { id: 'h1' } })
     })
 })

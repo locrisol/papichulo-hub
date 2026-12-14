@@ -15,7 +15,7 @@
 // while what a portion costs only moves when he says so.
 
 import { num, round2, fmtMoney } from '@/lib/format'
-import { weekStartOf, addDays } from '@/lib/dates'
+import { weekStartOf, addDays, daysBetween, fullDate } from '@/lib/dates'
 import { recognisesSysco, readSyscoInvoice, readPackSize, packItems } from '@/lib/invoiceSysco'
 import { documentStatus } from '@/lib/supplierDocuments'
 
@@ -24,9 +24,32 @@ import { documentStatus } from '@/lib/supplierDocuments'
 // One today. A second supplier is a row here and a file beside invoiceSysco,
 // and no screen changes, which is the whole reason the reader was kept separate
 // in the first place.
+//
+// `supplier` is how the supplier's name is told, so a document is never put on
+// an account linked to another supplier. `pricesLooseByItem` is for a supplier
+// whose loose lines print a price per item that is multiplied up to a case
+// price (Henderson's tins), which is what lets a case price be a few half cents
+// out. Sysco prints the case price as it is, so it is never set there.
 export const READERS = [
-    { recognises: recognisesSysco, read: readSyscoInvoice },
+    { format: 'sysco', supplier: /\bsysco\b/i, recognises: recognisesSysco, read: readSyscoInvoice },
 ]
+
+// Whether this supplier's loose lines are priced per item. Stored history has
+// only the supplier's name to go by.
+export function pricesLooseByItem(supplierName) {
+    return !!READERS.find(r => r.supplier.test(supplierName || ''))?.pricesLooseByItem
+}
+
+// The supplier whose name goes with a document's format, among these.
+export function supplierFor(format, suppliers) {
+    const reader = READERS.find(r => r.format === format)
+    return (suppliers || []).find(s => reader?.supplier.test(s.name || '')) || null
+}
+
+// The format a supplier's name goes with, or null for one nothing reads.
+export function formatOf(supplier) {
+    return READERS.find(r => r.supplier.test(supplier?.name || ''))?.format || null
+}
 
 export function readDocument(items) {
     for (const reader of READERS) {
@@ -86,10 +109,21 @@ export function whereItGoes(accountNo, accounts) {
 export function placeDocument(doc, held) {
     const rows = held || []
 
-    const same = doc?.number
-        ? rows.find(h => h.invoice_number && String(h.invoice_number) === String(doc.number))
-        : null
+    // **A number is only the same document for a while.** Henderson's counter
+    // runs round again in about fifteen months, so an old number on a new
+    // document is not the one held. Compared as text, never as a number, and
+    // never sorted. A held row with no date says nothing against it.
+    const withNumber = doc?.number
+        ? rows.filter(h => h.invoice_number && String(h.invoice_number) === String(doc.number))
+        : []
+    const same = withNumber.find(h => {
+        const apart = daysBetween(h.invoice_date, doc.date)
+        return apart == null || Math.abs(apart) <= SAME_NUMBER_DAYS
+    })
     if (same) return { what: 'already_here', invoice: same }
+    if (withNumber.length) {
+        return { what: 'number_reused', invoice: withNumber[0], date: withNumber[0].invoice_date }
+    }
 
     const sameDay = doc?.kind === 'credit'
         ? []
@@ -103,6 +137,15 @@ export function placeDocument(doc, held) {
     }
 
     return { what: 'new' }
+}
+
+const SAME_NUMBER_DAYS = 120
+
+// What a document's place says that stops it going in, for its card.
+export function placeBlocks(place) {
+    if (place?.what !== 'number_reused') return []
+    return [`This number was used before, on ${fullDate(place.date)}, so the Hub cannot tell this `
+        + 'document from that one.']
 }
 
 // ---------------------------------------------------------------------------
@@ -372,14 +415,20 @@ export function byPieceWeight(printed, product) {
 // smaller of the two to the cent can explain: half a cent, spread over its
 // units. The same pack is the printed prices side by side, to the half cent,
 // exactly as before.
-export function samePrice({ perCase, units }, price) {
+//
+// **`items` is how many items the case price was multiplied up from.** Henderson
+// prints a price per tin on a loose line, 16.25, and a case at 97.51 is six of
+// them to the cent only as 97.50: each tin carries its own half cent, so the
+// case may be that many half cents out. One where the price is as printed.
+export function samePrice({ perCase, units, items }, price) {
     if (!price) return false
+    const allow = SAME_PRICE * Math.max(1, num(items) || 1)
     const now = num(perCase)
     const rowUnits = price.units_per_case == null ? null : num(price.units_per_case)
     const rowCase = price.price_per_case == null ? null : num(price.price_per_case)
 
     const samePack = units != null && rowUnits != null && Math.abs(rowUnits - units) <= 0.0005
-    if (rowCase != null && (samePack || !units)) return Math.abs(rowCase - now) <= SAME_PRICE
+    if (rowCase != null && (samePack || !units)) return Math.abs(rowCase - now) <= allow
 
     const perUnitWas = price.price_per_unit != null ? num(price.price_per_unit)
         : rowCase != null && rowUnits ? rowCase / rowUnits
@@ -389,8 +438,10 @@ export function samePrice({ perCase, units }, price) {
     if (perUnitWas == null) return true
     if (!units) return false
 
-    const smallest = Math.min(units, rowUnits || units)
-    return Math.abs(perUnitWas - now / units) <= SAME_PRICE / smallest + 0.00005
+    // The items allowance is the case's, so it is spread over this line's own
+    // units. The row's units keep the old rule: half a cent over the smaller.
+    const gap = Math.max(allow / units, SAME_PRICE / (rowUnits || units))
+    return Math.abs(perUnitWas - now / units) <= gap + 0.00005
 }
 
 // How many units a line holds, given how many somebody said another line with
@@ -513,9 +564,11 @@ export function matchLines({ lines = [], codes = [], prices = [], versions = [],
         // The reading of the pack that makes it the same price, if there is
         // one, and the usual reading if not.
         const readings = packReadings(line, product)
+        // Only a reader that multiplies a price per item up to a case says so.
+        const items = num(line.items) || 1
         const agrees = readings.length
-            ? readings.find(units => samePrice({ perCase: now, units }, price))
-            : (samePrice({ perCase: now, units: null }, price) ? null : undefined)
+            ? readings.find(units => samePrice({ perCase: now, units, items }, price))
+            : (samePrice({ perCase: now, units: null, items }, price) ? null : undefined)
         const wantedUnits = agrees ?? readings[0] ?? null
         // A pack size change is not a price change and must never be treated as
         // one. The unique key on a price row includes units_per_case, so a new
@@ -740,9 +793,21 @@ export function documentBlocks(doc) {
                 + `payable says ${euros(payable.expected)}, so the VAT was not read right.`)
         }
     }
-    if (!doc.checks?.cases?.ok) {
+    // Only a reader whose paper prints a case total has this check.
+    if (doc.checks?.cases && !doc.checks.cases.ok) {
         out.push(`The lines come to ${caseCount(doc.checks?.cases?.got)} cases and the case total says `
             + `${caseCount(doc.checks?.cases?.expected)}, so a line is missing or counted twice.`)
+    }
+    // Quantity times price against the value, line by line, for a reader whose
+    // paper prints all three.
+    if (doc.checks?.lines && !doc.checks.lines.ok) {
+        const bad = doc.checks.lines.bad || []
+        const first = bad[0]
+        out.push(first
+            ? `Line ${first.line_no}, ${first.code}: ${first.qty} at ${euros(first.price)} is `
+                + `${euros(round2(first.qty * first.price))}, not the ${euros(first.value)} printed, `
+                + `so a figure on it was not read.${bad.length > 1 ? ` ${bad.length - 1} more lines are out the same way.` : ''}`
+            : 'The quantity times the price does not match the value on a line, so a figure on it was not read.')
     }
     return out
 }
@@ -797,6 +862,9 @@ export function fillInPayload(doc, { createdBy }) {
         invoice_number: doc.number,
         document_type: doc.kind,
         invoice_date: doc.date,
+        // The week follows the date: a typed row on another day of the same
+        // week changes nothing, and one on a different week must move.
+        week_start: weekStartOf(doc.date),
         total_amount: documentTotal(doc),
         entry_method: 'parsed',
         created_by: createdBy || null,
@@ -811,6 +879,7 @@ export function typedAgain(invoice) {
         invoice_number: invoice.invoice_number ?? null,
         document_type: invoice.document_type || 'invoice',
         invoice_date: invoice.invoice_date,
+        week_start: invoice.week_start,
         total_amount: invoice.total_amount,
         entry_method: invoice.entry_method || 'manual',
         created_by: invoice.created_by ?? null,
@@ -863,19 +932,28 @@ export function fillInClaim(plan, { invoice, doc, restaurantId, supplierId, rais
 // day to go on, so anything typed by hand on the day of the credit or the three
 // before it is enough to ask.
 export function creditOnHandEntry(doc, { held = [], documents = [], batch = [] } = {}) {
-    if (doc?.kind !== 'credit' || !doc.orderReference) return null
-    const reference = String(doc.orderReference)
+    // A credit that names only its order, with no invoice found for it, may be
+    // for one typed in by hand, which has no number to be found by. It can only
+    // be asked about by the day, with no invoice number to say.
+    if (doc?.kind !== 'credit' || (!doc.orderReference && !doc.order)) return null
+    const reference = doc.orderReference ? String(doc.orderReference) : null
 
     // Imported, or about to be. The credit then settles or counts the ordinary
     // way and there is nothing typed by hand to worry about.
-    if (held.some(h => String(h.invoice_number) === reference)) return null
-    if (batch.some(d => d && String(d.number) === reference)) return null
+    if (reference && held.some(h => String(h.invoice_number) === reference)) return null
+    if (reference && batch.some(d => d && String(d.number) === reference)) return null
 
     const typed = held.filter(h => !h.invoice_number)
     if (!typed.length) return null
 
-    if (documents.length && documents.some(d => String(d.document_id) === reference)) {
-        const portal = documents.map(d => ({ ...d, value: num(d.value) }))
+    if (reference && documents.length && documents.some(d => String(d.document_id) === reference)) {
+        // The list's own reference on the credit is empty (Henderson) or an
+        // order (Conaty), so the invoice found on the paper is what counts.
+        const portal = documents.map(d => ({
+            ...d,
+            value: num(d.value),
+            ...(String(d.document_id) === String(doc.number) ? { order_reference: reference } : {}),
+        }))
         if (!portal.some(d => String(d.document_id) === String(doc.number))) {
             portal.push({
                 document_id: doc.number,
@@ -894,4 +972,43 @@ export function creditOnHandEntry(doc, { held = [], documents = [], batch = [] }
     const days = [0, 1, 2, 3].map(n => addDays(doc.date, -n))
     const near = typed.find(h => days.includes(h.invoice_date))
     return near ? { sure: false, invoiceNumber: reference, typed: near } : null
+}
+
+// ---------------------------------------------------------------------------
+// Which invoice a credit is for, when the paper only names the order
+// ---------------------------------------------------------------------------
+
+const CREDIT_LOOKBACK_DAYS = 14
+
+// A credit that names only the web order it came from (Conaty's T1083 says
+// WEB-271033, which four invoices share) is for the one invoice of that order
+// that carries every product on the credit. Looked for in the batch first,
+// then among invoices already held. None, or more than one, gives null: the
+// credit then counts on its own date, which is right and only less tidy.
+//
+// `batch` is the documents read this time: { kind, number, order, date,
+// lines: [{ code }] }. `recent` is the supplier's invoices already held, whose
+// order comes from the pasted list: { number, date, order, codes: [code] }.
+export function creditedInvoice(credit, { batch = [], recent = [] } = {}) {
+    if (credit?.kind !== 'credit' || !credit.order) return null
+    const wanted = [...new Set((credit.lines || []).map(l => l.code).filter(Boolean).map(String))]
+    if (!wanted.length) return null
+    const carries = codes => {
+        const have = new Set((codes || []).map(String))
+        return wanted.every(code => have.has(code))
+    }
+    const notAfter = date => !date || !credit.date || date <= credit.date
+
+    const inBatch = (batch || []).filter(d => (
+        d && d.kind !== 'credit' && d.number && d.order === credit.order
+        && notAfter(d.date) && carries((d.lines || []).map(l => l.code))
+    ))
+    if (inBatch.length) return inBatch.length === 1 ? String(inBatch[0].number) : null
+
+    const since = credit.date ? addDays(credit.date, -CREDIT_LOOKBACK_DAYS) : null
+    const held = (recent || []).filter(h => (
+        h && h.number && h.order === credit.order
+        && notAfter(h.date) && (!since || !h.date || h.date >= since) && carries(h.codes)
+    ))
+    return held.length === 1 ? String(held[0].number) : null
 }

@@ -48,8 +48,8 @@ import { pricesAsAt } from '@/lib/pricesAsAt'
 import { dishRises, recipesAtPaid } from '@/lib/mixCost'
 import { costsFromTheList } from '@/lib/brandVersions'
 import { addDays, dayMonth, stampDay } from '@/lib/dates'
-import { samePrice, sameWords, similarWords, SAME_WORDS, byPieceWeight } from '@/lib/invoiceImport'
-import { readPackSize, mend } from '@/lib/invoiceSysco'
+import { samePrice, pricesLooseByItem, sameWords, similarWords, SAME_WORDS, byPieceWeight } from '@/lib/invoiceImport'
+import { readPackSize, packItems, mend } from '@/lib/invoiceSysco'
 import {
     claimBalance, claimIsOpen, claimKind, CLAIM_KINDS, NOT_LOGGED, voidedBy, sentBack, fromEarlierWeeks,
 } from '@/lib/invoiceClaims'
@@ -148,6 +148,11 @@ function delivery(l) {
         units,
         perCase,
         perUnit,
+        // How many items a loose only line's case price was multiplied up
+        // from. See samePrice.
+        items: !num(l.cases) && num(l.units) > 0 && pricesLooseByItem(l.invoices?.suppliers?.name)
+            ? (packItems(l.pack_size) || 1)
+            : 1,
         cases: num(l.cases),
         loose: num(l.units),
         // What the line came to on the paper, before VAT. The prices are
@@ -170,7 +175,7 @@ function paperOrder(a, b) {
 // printing it to the cent can explain. See samePrice.
 function sameAs(before, after) {
     return samePrice(
-        { perCase: after.perCase, units: after.units },
+        { perCase: after.perCase, units: after.units, items: Math.max(before.items || 1, after.items || 1) },
         { price_per_case: before.perCase, units_per_case: before.units, price_per_unit: before.perUnit },
     )
 }
