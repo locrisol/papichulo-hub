@@ -17,6 +17,7 @@
 import { num, round2, fmtMoney } from '@/lib/format'
 import { weekStartOf, addDays, daysBetween, fullDate } from '@/lib/dates'
 import { recognisesSysco, readSyscoInvoice, readPackSize, packItems } from '@/lib/invoiceSysco'
+import { recognisesHenderson, readHendersonInvoice } from '@/lib/invoiceHenderson'
 import { documentStatus } from '@/lib/supplierDocuments'
 
 // Every format the Hub can read.
@@ -32,6 +33,10 @@ import { documentStatus } from '@/lib/supplierDocuments'
 // out. Sysco prints the case price as it is, so it is never set there.
 export const READERS = [
     { format: 'sysco', supplier: /\bsysco\b/i, recognises: recognisesSysco, read: readSyscoInvoice },
+    {
+        format: 'henderson', supplier: /\bhenderson\b/i, pricesLooseByItem: true,
+        recognises: recognisesHenderson, read: readHendersonInvoice,
+    },
 ]
 
 // Whether this supplier's loose lines are priced per item. Stored history has
@@ -716,8 +721,14 @@ const DECIDED_ON_IMPORT = { unchanged: 'matched', ignored: 'ignored' }
 // units_per_case was settled at import and is carried as a count with no unit
 // on it, which is what stops a pack that has not moved being read as one that
 // has.
-export function storedLine(stored) {
+//
+// `supplier` is there for one whose loose lines are priced per item: the case
+// price on a stored loose line is the item price multiplied up, so it carries
+// the items too, or the review would read half a cent a tin as a price change.
+export function storedLine(stored, supplier = null) {
     const units = stored.units_per_case == null ? null : num(stored.units_per_case)
+    const loose = num(stored.cases) === 0 && num(stored.units) !== 0
+    const items = loose && pricesLooseByItem(supplier?.name) ? packItems(stored.pack_size) : null
     return {
         line_no: stored.line_no,
         code: stored.supplier_code,
@@ -731,6 +742,7 @@ export function storedLine(stored) {
         vat: num(stored.vat_amount),
         deposit: num(stored.deposit_amount),
         storage: stored.storage,
+        ...(items ? { items } : {}),
     }
 }
 
@@ -767,6 +779,8 @@ export function documentBlocks(doc) {
     if (!doc.number) out.push('There is no document number on it.')
     if (!doc.date) out.push('There is no date on it.')
     if (!doc.lines?.length) out.push('No lines could be read off it.')
+    // Anything a reader met and would not guess at, in its own words.
+    out.push(...(doc.blocks || []))
 
     // A deposit of null is a box whose total could not be read. No deposit at
     // all is zero, or not there, for a reader that has never met one.

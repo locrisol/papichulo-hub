@@ -126,7 +126,7 @@ export function rowsFor(data) {
         const { supplier_id: supplierId, invoice_date: date } = stored[0].invoices
         const supplier = data.suppliers.find(s => s.id === supplierId) || null
         const matched = matchLines({
-            lines: stored.map(storedLine),
+            lines: stored.map(line => storedLine(line, supplier)),
             codes: data.codes.filter(c => c.supplier_id === supplierId),
             prices: data.prices.filter(p => p.supplier_id === supplierId),
             supplier,
@@ -228,7 +228,7 @@ export function reviewWriter({ restaurantId, userId, data, rows, onSaid = () => 
     function agreeing(row, priceRow) {
         return sameCode(row)
             .filter(r => r.stored.id === row.stored.id
-                || samePrice({ perCase: r.line.price_per_case, units: r.wantedUnits }, priceRow))
+                || samePrice({ perCase: r.line.price_per_case, units: r.wantedUnits, items: r.line.items }, priceRow))
             .map(r => r.stored.id)
     }
 
@@ -362,7 +362,7 @@ export function reviewWriter({ restaurantId, userId, data, rows, onSaid = () => 
             && !ownedByAnother(p, row.line.code, data.codes)
         ))
         const existing = ofProduct.find(p => num(p.units_per_case) === unitsPerCase)
-            || ofProduct.find(p => samePrice({ perCase, units: unitsPerCase }, p))
+            || ofProduct.find(p => samePrice({ perCase, units: unitsPerCase, items: row.line.items }, p))
             || null
 
         // **Pointing a code at a price we already have never changes that
@@ -423,7 +423,7 @@ export function reviewWriter({ restaurantId, userId, data, rows, onSaid = () => 
                 r,
                 units,
                 unitPrice: units > 0 ? round4(charged / units) : null,
-                agrees: samePrice({ perCase: charged, units }, priceRow),
+                agrees: samePrice({ perCase: charged, units, items: r.line.items }, priceRow),
             }
         })
         const written = await Promise.all(lines.map(({ r, units, unitPrice }) => (

@@ -1207,6 +1207,49 @@ describe('a Sysco loose line', () => {
     it('is not read per item by name', () => {
         expect(pricesLooseByItem('Sysco Ireland')).toBe(false)
         expect(pricesLooseByItem('Somebody Else')).toBe(false)
+        expect(pricesLooseByItem('Henderson Group')).toBe(true)
+    })
+})
+
+// The Review runs over stored lines, which carry no items of their own, so a
+// tin line already stored would read as a price change there.
+describe('a stored Henderson tin line in the Review', () => {
+    const tins = { id: 'j', name: 'Jalapenos', section: 'Dry', unit: 'Units' }
+    const row = price({
+        id: 'pj', products: tins, supplier_code: '000098', price_per_case: 97.51,
+        units_per_case: 6, price_per_unit: 16.2517,
+    })
+    const stored = over => ({
+        line_no: 1, supplier_code: '000098', raw_description: 'SKD JALAPENOS IN ADOBO', pack_size: '6 X 2.8KG',
+        units_per_case: 6, cases: 0, units: 3, price_per_case: 97.5, line_total: 48.75, ...over,
+    })
+    const pile = (supplier, over) => matchLines({
+        lines: [storedLine(stored(over), supplier)], codes: [], prices: [row], supplier,
+    })[0].pile
+
+    it('carries the items of a loose line for a supplier priced per item', () => {
+        expect(storedLine(stored(), { name: 'Henderson Group' }).items).toBe(6)
+        expect(pile({ name: 'Henderson Group' })).toBe('unchanged')
+    })
+
+    it('carries none for a whole case, or for Sysco', () => {
+        expect(storedLine(stored({ cases: 1, units: 0 }), { name: 'Henderson Group' }).items).toBeUndefined()
+        expect(storedLine(stored(), { name: 'Sysco Ireland' }).items).toBeUndefined()
+        expect(storedLine(stored()).items).toBeUndefined()
+        expect(pile({ name: 'Sysco Ireland' })).toBe('price_changed')
+    })
+
+    it('carries them on a credited tin line, which has negative units', () => {
+        const credited = stored({ units: -3, line_total: -48.75 })
+        expect(storedLine(credited, { name: 'Henderson Group' }).items).toBe(6)
+        expect(pile({ name: 'Henderson Group' }, { units: -3, line_total: -48.75 })).toBe('unchanged')
+    })
+})
+
+describe('what a reader says it would not guess at', () => {
+    it('goes on the card as a reason', () => {
+        const doc = { number: '1', date: '2026-12-01', lines: [{}], checks: { values: { ok: true }, payable: { ok: true } }, blocks: ['Code 123456 has a discount on it.'] }
+        expect(documentBlocks(doc)).toEqual(['Code 123456 has a discount on it.'])
     })
 })
 

@@ -150,7 +150,7 @@ function delivery(l) {
         perUnit,
         // How many items a loose only line's case price was multiplied up
         // from. See samePrice.
-        items: !num(l.cases) && num(l.units) > 0 && pricesLooseByItem(l.invoices?.suppliers?.name)
+        items: !num(l.cases) && num(l.units) !== 0 && pricesLooseByItem(l.invoices?.suppliers?.name)
             ? (packItems(l.pack_size) || 1)
             : 1,
         cases: num(l.cases),
