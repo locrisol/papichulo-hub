@@ -16,6 +16,9 @@ import { priceWeek, backByReason as webBackByReason } from '@/lib/invoiceReport'
 import { figureGaps } from '@/lib/weeklyReport'
 import { richPlain } from '@/lib/richText'
 import { weekCleaning } from '@/lib/checklists'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import ReportPrices from '@/components/reports/ReportPrices'
 
 const figures = {
     net: 14750, gross: 16450,
@@ -2157,6 +2160,34 @@ describe('a heavy week', () => {
         expect(listed.html.length).toBeLessThan(75000)
     })
 
+    // Another supplier (14 December 2026) on top of a heavy week: fifteen of
+    // them, four shown, with the shop line under each group.
+    it('stays under the size Gmail cuts off at with fifteen from another supplier as well', () => {
+        const elsewhere = many(15, i => ({
+            key: `e${i}`, productId: `e${i}`, name: `From another supplier ${i}`, code: `0200338${i}`, pack: '24X330 ML',
+            supplier: 'Henderson Foodservice', usualSupplier: 'Sysco Ireland', usualCode: '483149', usualFrom: 'delivery', unit: 'each',
+            was: 0.7338, now: 0.6308, change: -14, up: false, effect: -9.88 - i, split: '4 cases, €2.47 less each', cannot: false,
+            why: null, deliveries: 2, on: '2026-09-17', invoice: `T${i}, T${i}1`, series: [],
+        }))
+        const words = '€19.11 a week less (Coca Cola cans, Coca Cola Zero cans and 4 more)'
+        const usualShop = {
+            weeks: 12, compare: 8, since: '2026-08-22',
+            groups: ['Food', 'Packaging', 'Cleaning', 'Other'].map((label, i) => ({
+                group: label.toLowerCase(), label, now: 1039.68 - i, was: 1047.67, money: -7.99 - i, change: -0.8, products: 73,
+                series: [], movers: [], elsewhere: { money: -19.11, names: [], words },
+            })),
+        }
+        const full = reportEmail({
+            ...base, sections: heavySections,
+            figures: { ...figures, cleaning, prices: { ...prices, elsewhere, usualShop, totals: { ...prices.totals, elsewhere: -200 } } },
+        })
+        expect(full.html).toContain('From another supplier 3<')
+        expect(full.html).not.toContain('From another supplier 4<')
+        expect(full.html).toContain('and 11 more, on the Hub')
+        expect(full.html.length).toBeLessThan(75000)
+        expect(byteLength(full.html)).toBeLessThan(100000)
+    })
+
     it('shows the top of each list and says how many more', () => {
         // The first of each list, in its own order, and none past the cap.
         expect(mail.html).toContain('Product number 7<')
@@ -2807,5 +2838,162 @@ describe('online sales as a share of the week', () => {
         expect(mail.html).toContain('14.24%&nbsp;of&nbsp;net')
         expect(mail.text).toContain('  Deliveroo: 21.69% (€3,200.00)')
         expect(mail.text).toContain('  Corporate Ltd: €900.00')
+    })
+})
+
+// Another supplier in the mail (14 December 2026): the card the page draws,
+// the same words, one fact to a line, four rows at most, and from Conaty on
+// what was bought off the list. A real week frozen the way publishing does.
+const byteLength = text => new TextEncoder().encode(text).length
+
+describe('another supplier in the mail', () => {
+    const COKE = { id: 'coke', name: 'Coca Cola cans', unit: 'Units', recommends: 'any' }
+    const bought = (supplier, name, over) => ({
+        id: `${over.code}-${over.date}`, invoice_id: `i-${over.number}`, supplier_code: over.code, product_id: over.product?.id || 'coke',
+        products: over.product || COKE, price_id: over.priceId || null, raw_description: 'COCA COLA CANS 330ML X 24 DRS',
+        pack_size: '24X330 ML', units_per_case: 24, price_per_case: over.perCase, cases: over.cases || 1, units: 0, line_no: 1,
+        line_total: over.perCase * (over.cases || 1), decision: 'matched',
+        invoices: {
+            id: `i-${over.number}`, invoice_number: over.number, invoice_date: over.date, supplier_id: supplier,
+            document_type: 'invoice', total_amount: over.perCase, suppliers: { name },
+        },
+    })
+    const lines = [
+        bought('s1', 'Sysco Ireland', { code: '483149', date: '2026-11-20', perCase: 17.61, priceId: 'coke-s', number: 'S1' }),
+        bought('s3', 'Conaty', { code: '02003383', date: '2026-12-07', perCase: 15.14, priceId: 'coke-c', number: 'T25605', cases: 4 }),
+    ]
+    const prices = [
+        { id: 'coke-s', product_id: 'coke', supplier_id: 's1', supplier_code: '483149', price_per_case: 17.61, units_per_case: 24, price_per_unit: 0.7338, is_preferred: true },
+        { id: 'coke-c', product_id: 'coke', supplier_id: 's3', supplier_code: '02003383', price_per_case: 15.14, units_per_case: 24, price_per_unit: 0.6308, is_preferred: false },
+    ]
+    const week = priceWeek({
+        weekStart: '2026-12-06', weekEnd: '2026-12-12', lines, prices, today: '2026-12-13', threshold: 5,
+        codes: [
+            { id: 'k1', supplier_id: 's1', supplier_code: '483149', price_id: 'coke-s', ignored: false },
+            { id: 'k2', supplier_id: 's3', supplier_code: '02003383', price_id: 'coke-c', ignored: false },
+        ],
+    })
+    const section = { key: 'prices_suppliers', title: 'Prices and suppliers', sort_order: 2, items: [] }
+    const send = prices => reportEmail({ ...base, sections: [section], figures: { ...figures, prices } })
+    const mail = send(week)
+
+    it('is a card under Same product, new price, with a fact to a line', () => {
+        expect(mail.html.indexOf('Same product, another supplier')).toBeGreaterThan(mail.html.indexOf('Same product, new price'))
+        expect(mail.html).toContain('-€9.88')
+        expect(mail.html).toContain('-14.0%')
+        expect(mail.html).toContain('>From</span>Conaty, usually Sysco Ireland<br />')
+        expect(mail.html).toContain('>Price</span>Sysco Ireland €0.73 &rarr; <strong style="color:#1F7A4C;">Conaty €0.63</strong> each<br />')
+        expect(mail.html).toContain('>Bought</span>4 cases, €2.47 less each<br />')
+        expect(mail.html).toContain('>Invoice</span>T25605, 7 Dec<')
+    })
+
+    it('says it in the plain copy too', () => {
+        expect(mail.text).toContain('  Same product, another supplier: -€9.88')
+        expect(mail.text).toContain('    Coca Cola cans: Sysco Ireland €0.73 to Conaty €0.63 each, -14.0%, -€9.88 (4 cases, €2.47 less each)')
+    })
+
+    it('says in recipes when the usual supplier has not delivered', () => {
+        const recipes = send({ ...week, elsewhere: [{ ...week.elsewhere[0], usualFrom: 'recipes' }] })
+        expect(recipes.html).toContain('Sysco Ireland €0.73 in recipes &rarr;')
+        expect(recipes.text).toContain('Sysco Ireland €0.73 in recipes to Conaty €0.63 each')
+    })
+
+    it('says why one cannot be compared, with no money', () => {
+        const cannot = send({
+            ...week, elsewhere: [{ ...week.elsewhere[0], cannot: true, why: 'pack', change: null, effect: 0, split: '' }],
+            totals: { ...week.totals, elsewhere: 0 },
+        })
+        expect(cannot.html).toContain('>Why</span>Cannot be compared. The invoice does not say how many are in a case, so there is no price for one.')
+        expect(cannot.html).toContain('The invoice does not say how many are in a case, so there is no price for one.')
+        expect(cannot.text).toContain('cannot be compared. The invoice does not say how many are in a case, so there is no price for one.')
+    })
+
+    it('says Delivered with the day when no invoice number was printed', () => {
+        const none = send({ ...week, elsewhere: [{ ...week.elsewhere[0], invoice: '' }] })
+        expect(none.html).toContain('>Delivered</span>7 Dec<')
+        expect(none.html).not.toContain('>Invoice</span>7 Dec')
+    })
+
+    it('stops at four and says how many more are on the Hub', () => {
+        const many = Array.from({ length: 7 }, (_, i) => ({ ...week.elsewhere[0], key: `k${i}`, name: `Product ${i}` }))
+        const long = send({ ...week, elsewhere: many })
+        expect(long.html).toContain('Product 3<')
+        expect(long.html).not.toContain('Product 4<')
+        expect(long.html).toContain('and 3 more, on the Hub')
+        expect(long.text).toContain('and 3 more, on the Hub')
+        expect(long.html.length).toBeLessThan(75000)
+        expect(byteLength(long.html)).toBeLessThan(100000)
+    })
+
+    it('keeps everything that cannot wrap narrow enough for a phone', () => {
+        const lines = [...mail.html.matchAll(/<td[^>]*white-space:nowrap[^>]*>([\s\S]*?)<\/td>/g)]
+            .flatMap(m => m[1].split(/<br\s*\/?>/))
+            .map(l => l.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/&[a-z0-9#]+;/gi, 'x').trim())
+        expect(lines.filter(l => l.length > 16)).toEqual([])
+    })
+
+    it('is not on a report frozen before it existed', () => {
+        const rest = { ...week }
+        delete rest.elsewhere
+        const older = send(rest)
+        expect(older.html).not.toContain('Same product, another supplier')
+        expect(older.text).not.toContain('Same product, another supplier')
+        expect(send({ ...week, elsewhere: [] }).html).not.toContain('Same product, another supplier')
+    })
+
+    // The mail cannot import the app, so the words are frozen with the figures
+    // and both halves are held to them here: the page, drawn from the same
+    // frozen week, says what the mail says.
+    it('says in the mail the words the page says', () => {
+        const words = '€19.11 a week less (Coca Cola cans, Coca Cola Zero cans)'
+        const frozen = {
+            ...week,
+            usualShop: {
+                weeks: 12, compare: 8, since: '2026-10-11',
+                groups: [{
+                    group: 'food', label: 'Food', now: 3253.1, was: 3284.5, money: -31.4, change: -1, products: 148, series: [], movers: [],
+                    elsewhere: { money: -19.11, names: ['Coca Cola cans', 'Coca Cola Zero cans'], words },
+                }],
+            },
+        }
+        const text = html => html.replace(/<br \/>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/&rarr;/g, 'to')
+            .replace(/&amp;/g, '&').replace(/&middot;/g, '·').replace(/\s+/g, ' ')
+        const page = text(renderToStaticMarkup(createElement(ReportPrices, { section: frozen, canDecide: false, canEdit: false, busy: '', jobs: null })))
+        const mail = text(send(frozen).html)
+        for (const said of [
+            'Coca Cola cans', 'From Conaty, usually Sysco Ireland', 'Sysco Ireland €0.73 to Conaty €0.63 each',
+            '4 cases, €2.47 less each', '-14.0%', '-€9.88', `From buying at another supplier: ${words}`,
+        ]) {
+            expect(page, `the page lacks "${said}"`).toContain(said)
+            expect(mail, `the mail lacks "${said}"`).toContain(said)
+        }
+    })
+
+    it('sets the saving after a move under the group in Our usual shop', () => {
+        const words = '€19.11 a week less (Coca Cola cans, Coca Cola Zero cans)'
+        const shop = {
+            weeks: 12, compare: 8, since: '2026-10-11',
+            groups: [{
+                group: 'food', label: 'Food', now: 3253.1, was: 3284.5, money: -31.4, change: -1, products: 148, series: [], movers: [],
+                elsewhere: { money: -19.11, names: ['Coca Cola cans', 'Coca Cola Zero cans'], words },
+            }],
+        }
+        const shopped = send({ ...week, usualShop: shop })
+        expect(shopped.html).toContain(`From buying at another supplier: ${words}`)
+        expect(shopped.text).toContain(`      From buying at another supplier: ${words}`)
+        expect(send({ ...week, usualShop: { ...shop, groups: [{ ...shop.groups[0], elsewhere: undefined }] } }).html)
+            .not.toContain('From buying at another supplier')
+    })
+
+    it('says from Conaty beside what was bought off the list', () => {
+        const off = [{
+            productId: 'tor', name: "Santa Maria 12'' wraps", unit: 'each', money: 56, change: -12.5, extra: -8, costed: 0.32, borrowed: false,
+            from: 'Conaty', quiet: false, dishes: [],
+            bought: [{ name: 'SANTA MARIA WRAP X 100', supplier: 'Conaty', code: '00104112', cases: 2, loose: 0, per: 0.28, fallback: null }],
+            recommended: [{ name: 'Santa Maria tortilla wraps', supplier: 'Sysco Ireland', code: '4400121' }],
+        }]
+        const listed = send({ ...week, offList: off, totals: { ...week.totals, offList: -8, offListCount: 1 } })
+        expect(listed.html).toContain('€56.00 this week, from Conaty, -12.5% a unit against the list')
+        expect(listed.text).toContain("Santa Maria 12'' wraps, €56.00, from Conaty, -€8.00 against the list")
     })
 })

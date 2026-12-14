@@ -110,3 +110,39 @@ describe('what the card about the Recommended list needs', () => {
         expect(costs.eq).toHaveBeenCalledWith('restaurant_id', 'r1')
     })
 })
+
+// Who a delivery came from is a name only the suppliers list has, so it is read
+// and handed to the report (14 December 2026): the words about buying from
+// another supplier name both. Invented figures.
+describe('the suppliers behind the words about another supplier', () => {
+    it('reads who each supplier is', async () => {
+        const coke = { id: 'coke', name: 'Coca Cola cans', unit: 'Units', recommends: 'any' }
+        const doc = (id, number, date, supplier) => ({ id, invoice_number: number, invoice_date: date, supplier_id: supplier, document_type: 'invoice', total_amount: 100 })
+        tables.suppliers = [{ id: 's1', name: 'Sysco Ireland' }, { id: 's3', name: 'Conaty' }]
+        tables.invoice_lines = [
+            {
+                id: 'a1', invoice_id: 'i1', supplier_code: '483149', product_id: 'coke', products: coke, price_id: 'coke-s',
+                raw_description: 'COKE', units_per_case: 24, price_per_case: 17.61, cases: 1, units: 0, line_no: 1,
+                line_total: 17.61, decision: 'matched', 'invoices.restaurant_id': 'r1', invoices: doc('i1', 'S1', '2026-09-10', 's1'),
+            },
+            {
+                id: 'a2', invoice_id: 'i2', supplier_code: '02003383', product_id: 'coke', products: coke, price_id: 'coke-c',
+                raw_description: 'COKE', units_per_case: 24, price_per_case: 15.14, cases: 4, units: 0, line_no: 1,
+                line_total: 60.56, decision: 'matched', 'invoices.restaurant_id': 'r1', invoices: doc('i2', 'T1', '2026-09-16', 's3'),
+            },
+        ]
+        tables.product_supplier_prices = [
+            { id: 'coke-s', restaurant_id: 'r1', product_id: 'coke', supplier_id: 's1', supplier_code: '483149', price_per_case: 17.61, units_per_case: 24, price_per_unit: 0.7338, is_preferred: true },
+            { id: 'coke-c', restaurant_id: 'r1', product_id: 'coke', supplier_id: 's3', supplier_code: '02003383', price_per_case: 15.14, units_per_case: 24, price_per_unit: 0.6308, is_preferred: false },
+        ]
+        tables.product_price_events = []
+        function Another() {
+            const { data } = usePriceWeek({ restaurantId: 'r1', weekStart: WEEK, threshold: 5 })
+            if (!data) return <p>Reading</p>
+            return <ul>{data.elsewhere.map(x => <li key={x.key}>{x.name} from {x.supplier}, usually {x.usualSupplier}, {x.split}</li>)}</ul>
+        }
+        render(<Another />)
+        expect(await screen.findByText('Coca Cola cans from Conaty, usually Sysco Ireland, 4 cases, €2.47 less each')).toBeInTheDocument()
+        expect(db.from.mock.calls.map(c => c[0])).toContain('suppliers')
+    })
+})

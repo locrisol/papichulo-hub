@@ -1479,11 +1479,14 @@ const toneFor = n => (num(n) > 0.004 ? RED : num(n) < -0.004 ? GREEN : MUTED)
 // "Not what we should be buying" (19 October 2026) stops at four products
 // and three dishes under each, the products with the most extra first. The
 // recipes out of line (22 October 2026) stop at four, three ingredients each.
-const PRICES_IN_MAIL = { moves: 8, switches: 4, recipes: 4, offList: 4, dishes: 3, because: 3 }
+// Another supplier (14 December 2026) stops at four, as the card about the
+// Recommended list does.
+const PRICES_IN_MAIL = { moves: 8, switches: 4, recipes: 4, offList: 4, dishes: 3, because: 3, elsewhere: 4 }
 
 function pricesInMail(p) {
     return {
         moves: p.moves.slice(0, PRICES_IN_MAIL.moves),
+        elsewhere: (p.elsewhere || []).slice(0, PRICES_IN_MAIL.elsewhere),
         switches: (p.switches || []).slice(0, PRICES_IN_MAIL.switches),
         recipes: p.recipes.slice(0, PRICES_IN_MAIL.recipes),
         recipesOff: (p.recipesOff || []).slice(0, PRICES_IN_MAIL.recipes),
@@ -1503,6 +1506,27 @@ export function recipeOffWords(r) {
 }
 
 const offListNamed = p => (p.offList || []).filter(x => !x.quiet)
+
+// What a price from another supplier is set against, the way the page says it:
+// "Sysco Ireland €0.73 to Conaty €0.63 each", or "in recipes" when the usual
+// supplier has not delivered and what recipes cost it at stands in.
+function elsewherePrice(x) {
+    return `${x.usualSupplier} ${priceOf(x.was)}${x.usualFrom === 'recipes' ? ' in recipes' : ''} to `
+        + `${x.supplier} ${priceOf(x.now)} ${x.unit}`
+}
+
+// Why one from another supplier is not compared, the page's own words.
+const ELSEWHERE_WHY = {
+    pack: 'The invoice does not say how many are in a case, so there is no price for one.',
+    weight: 'Recipes count it by weight and it is sold one at a time, so nothing on the invoice says what one weighs.',
+    units: 'The price the Hub has and the invoice are not counted the same way. Check the price on the product.',
+}
+
+// Where it came from and when, as the page says it under the name.
+const elsewhereFrom = x => `${x.supplier}, usually ${x.usualSupplier}`
+// The invoice and the day, or only the day when no number was printed, as the
+// card of moves says it.
+const elsewhereInvoice = x => (x.invoice ? ['Invoice', `${x.invoice}, ${dayMonth(x.on)}`] : ['Delivered', dayMonth(x.on)])
 
 function cappedRows(all, shown, toRow) {
     const rows = shown.map(toRow)
@@ -1597,7 +1621,7 @@ function offListRows(p, shown) {
             <td width="100%" style="font-size:15px;font-weight:700;color:${INK};${BREAKS}">${escapeHtml(x.name)}</td>
             <td width="1%" align="right" style="padding-left:12px;font-size:14px;font-weight:700;color:${toneFor(x.extra)};white-space:nowrap;">${x.costed == null ? '' : signedMoney(x.extra)}</td>
         </tr></table>
-        <div style="font-size:13px;color:${MUTED};margin:2px 0 8px;">${escapeHtml(money(x.money))} this week${x.change == null ? '' : `, ${change(x.change)} a unit against the list`}</div>
+        <div style="font-size:13px;color:${MUTED};margin:2px 0 8px;">${escapeHtml(money(x.money))} this week${x.from ? `, from ${escapeHtml(x.from)}` : ''}${x.change == null ? '' : `, ${change(x.change)} a unit against the list`}</div>
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;border-spacing:0;">
             <tr>
                 ${offBox('Bought', AMBER, '#FEF6E7', x.bought.map(b => ({
@@ -1713,6 +1737,30 @@ export function pricesSection(section, f) {
         ],
         'Every code cost what it did the last time it came.')
 
+    // Bought from a supplier other than the usual one, per unit against the
+    // usual supplier's last delivery (14 December 2026). One fact to a line,
+    // the same as the card above it, and only when there is something to say.
+    const away = (p.elsewhere || []).filter(x => !x.cannot)
+    const elsewhere = p.elsewhere?.length
+        ? priceCard('Same product, another supplier', away.length ? signedMoney(t.elsewhere) : '', toneFor(t.elsewhere),
+            cappedRows(p.elsewhere, shown.elsewhere, x => headedRow({
+                name: escapeHtml(x.name),
+                facts: facts(x.cannot ? [
+                    ['From', escapeHtml(elsewhereFrom(x))],
+                    ['Why', escapeHtml(`Cannot be compared. ${ELSEWHERE_WHY[x.why] || ELSEWHERE_WHY.units}`)],
+                    elsewhereInvoice(x).map(escapeHtml),
+                ] : [
+                    ['From', escapeHtml(elsewhereFrom(x))],
+                    ['Price', `${escapeHtml(x.usualSupplier)} ${escapeHtml(priceOf(x.was))}${x.usualFrom === 'recipes' ? ' in recipes' : ''} &rarr; `
+                        + `<strong style="color:${x.up ? RED : GREEN};">${escapeHtml(x.supplier)} ${escapeHtml(priceOf(x.now))}</strong> ${escapeHtml(x.unit)}`],
+                    x.split ? ['Bought', escapeHtml(x.split)] : null,
+                    elsewhereInvoice(x).map(escapeHtml),
+                ]),
+                value: x.cannot ? '' : `${change(x.change)}<br /><span style="font-size:13px;">${signedMoney(x.effect)}</span>`,
+                tone: x.cannot ? MUTED : x.up ? RED : GREEN,
+            })), '')
+        : ''
+
     // Only on a report sent before "Not what we should be buying".
     const switches = p.offList ? '' : priceCard('Bought as something else', p.switches.length ? signedMoney(t.switches) : '', toneFor(t.switches),
         cappedRows(p.switches, shown.switches, x => line({
@@ -1816,7 +1864,7 @@ export function pricesSection(section, f) {
     return heading(section.title, section.number)
         + usualShopCard(p)
         + brandCards(p, shown)
-        + moves + switches + recipes + back
+        + moves + elsewhere + switches + recipes + back
         + fresh
         + note(`Recipes checked on ${fmtDate(p.checkedOn)}. Prices are without VAT, as printed on the invoices.`)
         + comments(sectionComments(section))
@@ -1837,10 +1885,15 @@ function usualShopCard(p) {
         name: escapeHtml(g.label),
         value: `${change(g.change)}<br />${signedMoney(g.money)} a week`,
         tone: toneFor(g.money),
-        facts: `<div style="margin-top:3px;font-size:13px;line-height:1.5;color:${MUTED};">${escapeHtml(bothPrices(g, since))}</div>`,
+        facts: `<div style="margin-top:3px;font-size:13px;line-height:1.5;color:${MUTED};">${escapeHtml(bothPrices(g, since))}</div>`
+            + (g.elsewhere ? `<div style="margin-top:3px;font-size:13px;line-height:1.5;color:${MUTED};">${escapeHtml(AWAY_WORDS)} ${escapeHtml(g.elsewhere.words)}</div>` : ''),
     }))
     return priceCard('Our usual shop', '', MUTED, [sub, ...rows], '')
 }
+
+// Said as the page says it, under a group, for the 8 weeks after a product
+// changed supplier. The figures and the products are worked out with them.
+const AWAY_WORDS = 'From buying at another supplier:'
 
 const SHOP_WORDS = 'Our average week of buying: the same quantities priced at two dates, so only prices move it.'
 
@@ -1856,6 +1909,7 @@ function usualShopText(p) {
         ...shop.groups.flatMap(g => [
             `    ${g.label}: ${change(g.change)}, ${signedMoney(g.money)} a week`,
             `      ${bothPrices(g, since)}`,
+            ...(g.elsewhere ? [`      ${AWAY_WORDS} ${g.elsewhere.words}`] : []),
         ]),
     ]
 }
@@ -1880,7 +1934,7 @@ function pricesText(p) {
         const named = offListNamed(p)
         out.push(`  Not what we should be buying${named.length ? `: ${signedMoney(t.offList)}` : ''}`)
         out.push(...cappedText(named, shown.offList, x => [
-            `    ${x.name}, ${money(x.money)}${x.costed == null ? '' : `, ${signedMoney(x.extra)} against the list`}`,
+            `    ${x.name}, ${money(x.money)}${x.from ? `, from ${x.from}` : ''}${x.costed == null ? '' : `, ${signedMoney(x.extra)} against the list`}`,
             ...x.bought.map(b => `      Bought: ${b.name}${b.supplier ? ` (${b.supplier}${b.code ? `, code ${b.code}` : ''})` : ''}`
                 + `${b.per != null ? `, ${money(b.per)} ${x.unit}` : ''}${b.fallback ? `, fallback ${b.fallback}` : ''}`),
             `      Recommended: ${x.recommended.map(v => v.name + (v.supplier ? ` (${v.supplier})` : '')).join(', ')}`
@@ -1909,6 +1963,14 @@ function pricesText(p) {
         out.push('  Same product, new price')
         out.push(...cappedText(p.moves, shown.moves, m => `    ${m.name}: ${m.prices || `${priceOf(m.was, m.per)} to ${priceOf(m.now, m.per)} ${m.per}`}, ${change(m.change)}, ${signedMoney(m.effect)}`
             + (m.split ? ` (${m.split})` : '')))
+    }
+    if (p.elsewhere?.length) {
+        const away = p.elsewhere.filter(x => !x.cannot)
+        out.push(`  Same product, another supplier${away.length ? `: ${signedMoney(t.elsewhere)}` : ''}`)
+        out.push(...cappedText(p.elsewhere, shown.elsewhere, x => (x.cannot
+            ? `    ${x.name}: from ${elsewhereFrom(x)}, cannot be compared. ${ELSEWHERE_WHY[x.why] || ELSEWHERE_WHY.units}`
+            : `    ${x.name}: ${elsewherePrice(x)}, ${change(x.change)}, ${signedMoney(x.effect)}`
+                + (x.split ? ` (${x.split})` : ''))))
     }
     if (!p.offList && p.switches.length) {
         out.push('  Bought as something else')

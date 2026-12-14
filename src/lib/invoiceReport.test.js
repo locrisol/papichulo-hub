@@ -6,7 +6,7 @@ import {
     newCodes, priceWeek, priceWords, decisionsFrom, reasonsOf, lineageOf, nameOf, unitWord,
     cannotCompare, usualFor, looksRenumbered, claimKey, claimActions, claimLabel, lookBackFrom,
     outOfReason, eachWords, readFrom, offTheList, waitingOnReview, notChecked, backByReason, whyNot,
-    usualShop,
+    usualShop, otherSupplier,
 } from '@/lib/invoiceReport'
 
 // The first real fortnight, cut down to what each rule needs. Sysco is s1.
@@ -1296,6 +1296,8 @@ describe('not what we should be buying', () => {
                 name: 'Plain wraps 12"', supplier: 'Sysco Ireland', code: '5013972',
                 cases: 3, loose: 0, money: 99.09, per: expect.closeTo(0.3303, 4), fallback: null,
             }],
+            // Bought where the list is from, so there is nothing to add.
+            from: '',
             recommended: [{ name: 'Santa Maria wrap 12"', supplier: 'Sysco Ireland', code: '497870' }],
             costed: 0.303,
             borrowed: false,
@@ -1305,6 +1307,14 @@ describe('not what we should be buying', () => {
             dishes: [],
             quiet: false,
         }])
+    })
+
+    // 14 December 2026: "from Conaty" when what was bought is from a supplier
+    // the list does not name.
+    it('says where what was bought came from when the list is from somewhere else', () => {
+        const conatyPlain = { ...PLAIN, suppliers: { name: 'Conaty' } }
+        const all = deliveriesFrom([wraps('2026-09-14')])
+        expect(offTheList(all, { ...scope, versions: [SANTA, conatyPlain] })[0].from).toBe('Conaty')
     })
 
     it('names the dishes on sale the price paid pushes over the limit', () => {
@@ -1566,5 +1576,302 @@ describe('a case price multiplied up from a price per item', () => {
     it('is a price move when a whole case is a cent out, as it always was', () => {
         const all = deliveriesFrom([tins('2026-09-10'), tins('2026-09-16', { perCase: 97.5 })])
         expect(priceMoves(all, WEEK)).toHaveLength(1)
+    })
+})
+
+// Another supplier on the report (14 December 2026), the week of 6 December at
+// Point Campus: Coca Cola cans at Sysco Ireland, the usual supplier, and at
+// Conaty, the first week of Conaty read line by line.
+describe('same product, another supplier', () => {
+    const W = { weekStart: '2026-12-06', weekEnd: '2026-12-12' }
+    const SUPPLIERS = [
+        { id: 's1', name: 'Sysco Ireland' }, { id: 's2', name: 'Henderson Foodservice' }, { id: 's3', name: 'Conaty' },
+    ]
+    const NAMES = { s1: 'Sysco Ireland', s2: 'Henderson Foodservice', s3: 'Conaty' }
+    const COKE = { id: 'coke', name: 'Coca Cola cans', unit: 'Units', recommends: 'any' }
+    const ZERO = { id: 'zero', name: 'Coca Cola Zero cans', unit: 'Units', recommends: 'any' }
+    const PAPRIKA = { id: 'pap', name: 'Paprika', unit: 'KG', recommends: 'any' }
+
+    // A delivery from a named supplier.
+    const from = (supplier, over) => {
+        const l = line(over)
+        return { ...l, invoices: { ...l.invoices, supplier_id: supplier, suppliers: { name: NAMES[supplier] } } }
+    }
+    const sysco = (date, over) => from('s1', {
+        code: '483149', product: COKE, priceId: 'coke-s', date, number: 'S1', perCase: 17.61, units: 24, pack: '24X330 ML', ...over,
+    })
+    const conaty = (date, over) => from('s3', {
+        code: '02003383', product: COKE, priceId: 'coke-c', date, number: 'T25605', perCase: 15.14, units: 24, pack: '24X330 ML', cases: 4, ...over,
+    })
+    const PRICES = [
+        { id: 'coke-s', product_id: 'coke', supplier_id: 's1', supplier_code: '483149', price_per_case: 17.61, units_per_case: 24, price_per_unit: 0.7338, is_preferred: true },
+        { id: 'coke-c', product_id: 'coke', supplier_id: 's3', supplier_code: '02003383', price_per_case: 15.14, units_per_case: 24, price_per_unit: 0.6308, is_preferred: false },
+    ]
+    const CODES = [
+        { id: 'k1', supplier_id: 's1', supplier_code: '483149', price_id: 'coke-s', ignored: false },
+        { id: 'k2', supplier_id: 's3', supplier_code: '02003383', price_id: 'coke-c', ignored: false },
+    ]
+    const scope = { ...W, prices: PRICES, codes: CODES, suppliers: SUPPLIERS }
+    const rows = (lines, over = {}) => otherSupplier(deliveriesFrom(lines), { ...scope, ...over })
+
+    // His own figures: 17.61 a case of 24 to 15.14, four cases.
+    it('compares per unit against the usual supplier and says what the week came to', () => {
+        const [row] = rows([sysco('2026-11-20'), conaty('2026-12-07')])
+        expect(row).toMatchObject({
+            name: 'Coca Cola cans', supplier: 'Conaty', usualSupplier: 'Sysco Ireland', code: '02003383',
+            usualFrom: 'delivery', was: 0.7338, now: 0.6308, unit: 'each', change: -14, up: false,
+            effect: -9.88, split: '4 cases, €2.47 less each', on: '2026-12-07', invoice: 'T25605', cannot: false,
+        })
+        expect(row.series.map(p => p[0])).toEqual(['2026-11-20', '2026-12-07'])
+    })
+
+    it('adds up in the week\'s totals and says the week in words', () => {
+        const section = priceWeek({
+            ...W, lines: [sysco('2026-11-20'), conaty('2026-12-07')], prices: PRICES, codes: CODES, suppliers: SUPPLIERS, today: '2026-12-13',
+        })
+        expect(section.elsewhere).toHaveLength(1)
+        expect(section.totals).toMatchObject({ elsewhere: -9.88, elsewhereUp: 0, elsewhereDown: 1 })
+        expect(section.words).toContain('Cheaper at another supplier: Coca Cola cans, €9.88 less than at the usual supplier.')
+        expect(JSON.parse(JSON.stringify(section))).toEqual(section)
+    })
+
+    // Not worth saying twice.
+    it('leaves out another code from the usual supplier, which is a price move', () => {
+        const other = sysco('2026-12-07', { code: '483150', priceId: 'coke-x', perCase: 16, number: 'S2' })
+        expect(rows([sysco('2026-11-20'), other])).toEqual([])
+    })
+
+    it('leaves out the same price', () => {
+        const same = conaty('2026-12-07', { perCase: 17.61 })
+        expect(rows([sysco('2026-11-20'), same])).toEqual([])
+    })
+
+    it('leaves out a version we usually buy both of', () => {
+        const group = CODES.map(c => ({ ...c, alternate_group: 'g' }))
+        expect(rows([sysco('2026-11-20'), conaty('2026-12-07')], { codes: group })).toEqual([])
+    })
+
+    it('leaves out a line waiting in Review', () => {
+        const requests = [{ supplier_id: 's3', supplier_code: '02003383', answer: null }]
+        expect(rows([sysco('2026-11-20'), conaty('2026-12-07')], { requests })).toEqual([])
+    })
+
+    // The wraps: a product with a Recommended list, bought off it, is already
+    // Not what we should be buying.
+    describe('with a Recommended list', () => {
+        const FRY = { id: 'fry', name: 'Fries 10mm', unit: 'KG' }
+        const prices = [
+            { id: 'fry-s', product_id: 'fry', supplier_id: 's1', supplier_code: '5230117', price_per_case: 21.3, units_per_case: 10, price_per_unit: 2.13, is_preferred: true, version_id: 'v-s' },
+            { id: 'fry-c', product_id: 'fry', supplier_id: 's3', supplier_code: '00100985', price_per_case: 18.8, units_per_case: 10, price_per_unit: 1.88, is_preferred: false, version_id: 'v-c' },
+        ]
+        const codes = [
+            { id: 'f1', supplier_id: 's1', supplier_code: '5230117', price_id: 'fry-s', ignored: false },
+            { id: 'f2', supplier_id: 's3', supplier_code: '00100985', price_id: 'fry-c', ignored: false },
+        ]
+        const lines = [
+            from('s1', { code: '5230117', product: FRY, priceId: 'fry-s', date: '2026-11-20', perCase: 21.3, units: 10, pack: '1X10 KG', number: 'S9' }),
+            from('s3', { code: '00100985', product: FRY, priceId: 'fry-c', date: '2026-12-08', perCase: 18.8, units: 10, pack: '1X10 KG', cases: 4, number: 'T1' }),
+        ]
+        const version = (id, recommended) => ({ id, product_id: 'fry', is_recommended: recommended, is_active: true })
+
+        it('leaves out what Not what we should be buying already says', () => {
+            const versions = [version('v-s', true), version('v-c', false)]
+            expect(otherSupplier(deliveriesFrom(lines), { ...W, prices, codes, versions, suppliers: SUPPLIERS })).toEqual([])
+            expect(offTheList(deliveriesFrom(lines), { ...W, prices, versions })).toHaveLength(1)
+        })
+
+        // His answer: once both are on the list, a cheaper version shows here,
+        // against the one recipes cost from.
+        it('shows a cheaper version bought while both are on the list, against the one recipes cost from', () => {
+            const versions = [version('v-s', true), version('v-c', true)]
+            const [row] = otherSupplier(deliveriesFrom(lines), { ...W, prices, codes, versions, suppliers: SUPPLIERS })
+            expect(row).toMatchObject({ supplier: 'Conaty', usualSupplier: 'Sysco Ireland', was: 2.13, now: 1.88, unit: 'a kg', effect: -10, cannot: false })
+            expect(offTheList(deliveriesFrom(lines), { ...W, prices, versions })).toEqual([])
+        })
+    })
+
+    // The same tin at 10.35 from Henderson and from Conaty.
+    it('leaves out tomatillo at the same price at both suppliers', () => {
+        const TOM = { id: 'tomatillo', name: 'Tomatillo', unit: 'Units', recommends: 'any' }
+        const prices = [{ id: 'tl-h', product_id: 'tomatillo', supplier_id: 's2', supplier_code: '000099', price_per_case: 62.1, units_per_case: 6, price_per_unit: 10.35, is_preferred: true }]
+        const codes = [{ id: 't1', supplier_id: 's2', supplier_code: '000099', price_id: 'tl-h', ignored: false }]
+        const lines = [
+            from('s2', { code: '000099', product: TOM, priceId: 'tl-h', date: '2026-11-20', perCase: 62.1, units: 6, pack: '6X2.5 KG', number: 'H1' }),
+            from('s3', { code: '03080001', product: TOM, date: '2026-12-08', perCase: 10.35, units: 1, pack: '1X2.5 KG', cases: 4, number: 'T2' }),
+        ]
+        expect(otherSupplier(deliveriesFrom(lines), { ...W, prices, codes, suppliers: SUPPLIERS })).toEqual([])
+    })
+
+    // The same price for a case, and a smaller pack: only per unit catches it.
+    it('says paprika is dearer a kilo when the case price is the same', () => {
+        const prices = [{ id: 'p-s', product_id: 'pap', supplier_id: 's1', supplier_code: '480100', price_per_case: 5.35, units_per_case: 0.48, price_per_unit: 11.1458, is_preferred: true }]
+        const codes = [{ id: 'p1', supplier_id: 's1', supplier_code: '480100', price_id: 'p-s', ignored: false }]
+        const lines = [
+            from('s1', { code: '480100', product: PAPRIKA, priceId: 'p-s', date: '2026-11-25', perCase: 5.35, units: 0.48, pack: '1X480 G', number: 'S3' }),
+            from('s3', { code: '00103706', product: PAPRIKA, date: '2026-12-11', perCase: 5.35, units: 0.425, pack: '1X425 G', cases: 4, number: 'T27789' }),
+        ]
+        const [row] = otherSupplier(deliveriesFrom(lines), { ...W, prices, codes, suppliers: SUPPLIERS })
+        expect(row).toMatchObject({ unit: 'a kg', change: 12.9, up: true, effect: 2.45 })
+        expect(row.split).toMatch(/kg, €1\.4\d more a kg$/)
+        expect(row.was).toBe(11.1458)
+    })
+
+    it('uses what recipes cost it at when the usual supplier has not delivered', () => {
+        const [row] = rows([conaty('2026-12-07')])
+        expect(row).toMatchObject({ usualFrom: 'recipes', usualSupplier: 'Sysco Ireland', was: 0.7338, change: -14 })
+    })
+
+    it('says why one cannot be compared, with no money', () => {
+        const [row] = rows([sysco('2026-11-20'), conaty('2026-12-07', { units: null })])
+        expect(row).toMatchObject({ cannot: true, why: 'pack', effect: 0, change: null, split: '' })
+        const section = priceWeek({
+            ...W, lines: [sysco('2026-11-20'), conaty('2026-12-07', { units: null })], prices: PRICES, codes: CODES, suppliers: SUPPLIERS,
+        })
+        expect(section.totals.elsewhere).toBe(0)
+        expect(section.words.join(' ')).not.toContain('another supplier')
+    })
+
+    it('says the week as dearer and cheaper when it is both', () => {
+        const words = priceWords({
+            elsewhere: [
+                { name: 'Coca Cola cans', effect: -9.88, up: false }, { name: 'Coca Cola Zero cans', effect: -8.92, up: false },
+                { name: 'Paprika', effect: 2.45, up: true },
+            ],
+            totals: { elsewhere: -16.35, elsewhereUp: 1, elsewhereDown: 2 },
+        })
+        expect(words).toEqual([
+            'At another supplier: 1 dearer and 2 cheaper: Coca Cola cans, Coca Cola Zero cans and Paprika, €16.35 less than at the usual supplier.',
+        ])
+    })
+
+    // Three in a row asks about the move, and now says who and how much.
+    describe('making it the usual one', () => {
+        const run = date => [sysco('2026-11-20'), conaty('2026-11-27', { cases: 2, number: 'T1' }), conaty('2026-12-02', { number: 'T2' }), conaty(date)]
+        it('names both suppliers and the weekly figure', () => {
+            const all = deliveriesFrom(run('2026-12-07'))
+            const [s] = usualSuggestions(all, { ...scope, versions: [] })
+            expect(s).toMatchObject({
+                supplier: 'Conaty', usualSupplier: 'Sysco Ireland', usualPer: 0.7338, usualFrom: 'delivery', per: 0.6308,
+            })
+            // What a week of it is, at what we usually buy, less at Conaty.
+            expect(s.perWeek).toBeLessThan(0)
+            expect(Math.abs(s.perWeek)).toBeGreaterThan(0)
+        })
+    })
+
+    describe('the saving after a move, in our usual shop', () => {
+        const END = '2026-12-12'
+        // A week of cans at Sysco for the first weeks, then Conaty.
+        const cans = (product, codeNo, priceId, supplier, per, date, number) => ({
+            ...from(supplier, { code: codeNo, product, priceId, date, number, perCase: per * 24, units: 24, pack: '24X330 ML', cases: 2 }),
+            category: 'food',
+        })
+        const lines = Array.from({ length: 12 }, (_, k) => addDays('2026-09-27', 7 * k)).flatMap((date, k) => {
+            const moved = date >= '2026-11-29'
+            return [
+                cans(COKE, moved ? '02003383' : '483149', moved ? 'coke-c' : 'coke-s', moved ? 's3' : 's1', moved ? 15.14 / 24 : 17.61 / 24, date, `c${k}`),
+                cans(ZERO, moved ? '02003385' : '483151', moved ? 'z-c' : 'z', moved ? 's3' : 's1', moved ? 13 / 24 : 15.23 / 24, date, `z${k}`),
+            ]
+        })
+
+        const shopPrices = [...PRICES, { id: 'z', product_id: 'zero', supplier_id: 's1', supplier_code: '483151', price_per_case: 15.23, units_per_case: 24, price_per_unit: 0.6346, is_preferred: true }]
+        const shopScope = { weekEnd: END, prices: shopPrices, codes: CODES }
+
+        it('splits out the part that came from buying at another supplier', () => {
+            const { groups } = usualShop(deliveriesFrom(lines), shopScope)
+            const [food] = groups
+            expect(food.elsewhere.words).toMatch(/^€\d+\.\d\d a week less \(Coca Cola cans, Coca Cola Zero cans\)$/)
+            expect(food.elsewhere.money).toBeLessThan(0)
+            // All of it: nothing else moved the shop.
+            expect(food.elsewhere.money).toBe(food.money)
+            expect(food.elsewhere.names).toEqual(['Coca Cola cans', 'Coca Cola Zero cans'])
+        })
+
+        // After he makes Conaty the usual one the saving still shows: the
+        // supplier is judged as it was at the start of the window.
+        it('still shows it once Conaty has been made the usual one', () => {
+            const moved = [
+                { ...shopPrices[0], is_preferred: false }, { ...shopPrices[1], is_preferred: true }, shopPrices[2],
+            ]
+            const events = [{
+                id: 'e1', product_id: 'coke', price_id: 'coke-c', reason: 'preferred_moved', price_per_unit: 0.6308,
+                previous_per_unit: 0.7338, at: '2026-12-01T10:00:00+00:00',
+            }]
+            const { groups } = usualShop(deliveriesFrom(lines), { ...shopScope, prices: moved, events })
+            expect(groups[0].elsewhere.names).toContain('Coca Cola cans')
+        })
+
+        it('says nothing for a group bought either way that alternates between suppliers', () => {
+            const group = CODES.map(c => ({ ...c, alternate_group: 'g' }))
+            expect(usualShop(deliveriesFrom(lines), { ...shopScope, codes: group }).groups[0].elsewhere.names).toEqual(['Coca Cola Zero cans'])
+        })
+
+        it('says nothing for a product that came back to the usual supplier', () => {
+            const back = [...lines, cans(COKE, '483149', 'coke-s', 's1', 17.61 / 24, END, 'back')]
+            const { groups } = usualShop(deliveriesFrom(back), shopScope)
+            expect(groups[0].elsewhere.names).toEqual(['Coca Cola Zero cans'])
+        })
+
+        it('says nothing when the price moved at the same supplier', () => {
+            const same = lines.map(l => ({ ...l, invoices: { ...l.invoices, supplier_id: 's1' } }))
+            expect(usualShop(deliveriesFrom(same), shopScope).groups[0].elsewhere).toBeNull()
+        })
+
+        it('is only the last eight weeks, so it goes when the window has passed the move', () => {
+            const later = usualShop(deliveriesFrom(lines), { ...shopScope, weekEnd: addDays(END, 56) }).groups
+            expect(later.every(g => !g.elsewhere)).toBe(true)
+        })
+    })
+
+    // His review: the usual baseline must be the usual supplier's own, and one
+    // that can be compared.
+    describe('what it is set against', () => {
+        const CAB = { id: 'cab', name: 'White Cabbage', unit: 'KG', recommends: 'any' }
+        const prices = [{ id: 'cab-s', product_id: 'cab', supplier_id: 's1', supplier_code: 'C1', price_per_case: 8, units_per_case: 8, price_per_unit: 1, is_preferred: true }]
+        const codes = [{ id: 'q1', supplier_id: 's1', supplier_code: 'C1', price_id: 'cab-s', ignored: false }]
+        const heads = from('s1', { code: 'C1', product: CAB, priceId: 'cab-s', date: '2026-11-20', perCase: 8, units: null, pack: '8 X 1 EA', number: 'S5' })
+        const kilos = from('s3', { code: '0300', product: CAB, date: '2026-12-08', perCase: 12, units: 10, pack: '1X10 KG', number: 'T7' })
+
+        it('does not set a price a kilo against a delivery counted a head', () => {
+            const [row] = otherSupplier(deliveriesFrom([heads, kilos]), { ...W, prices, codes, suppliers: SUPPLIERS })
+            expect(row).toMatchObject({ usualFrom: 'recipes', was: 1, now: 1.2, change: 20 })
+        })
+
+        it('says recipes when the last usual delivery has no price a unit', () => {
+            const blank = sysco('2026-11-20', { units: null, pack: null })
+            const [row] = rows([blank, conaty('2026-12-07')])
+            expect(row).toMatchObject({ usualFrom: 'recipes', was: 0.7338 })
+        })
+
+        it('does not take another supplier\'s code in the usual one\'s group for the usual supplier\'s price', () => {
+            const kg = { id: 'kg', name: 'Carrots', unit: 'KG', recommends: 'any' }
+            const kprices = [{ id: 'k-s', product_id: 'kg', supplier_id: 's1', supplier_code: 'K1', price_per_case: 20, units_per_case: 10, price_per_unit: 2, is_preferred: true }]
+            const kcodes = [
+                { id: 'a', supplier_id: 's1', supplier_code: 'K1', price_id: 'k-s', ignored: false, alternate_group: 'g' },
+                { id: 'b', supplier_id: 's2', supplier_code: 'H1', ignored: false, alternate_group: 'g' },
+            ]
+            const lines = [
+                from('s1', { code: 'K1', product: kg, priceId: 'k-s', date: '2026-11-05', perCase: 20, units: 10, pack: '1X10 KG', number: 'S1' }),
+                from('s2', { code: 'H1', product: kg, date: '2026-11-28', perCase: 24, units: 10, pack: '1X10 KG', number: 'H1' }),
+                from('s3', { code: 'N1', product: kg, date: '2026-12-08', perCase: 22, units: 10, pack: '1X10 KG', number: 'T1' }),
+            ]
+            const [row] = otherSupplier(deliveriesFrom(lines), { ...W, prices: kprices, codes: kcodes, suppliers: SUPPLIERS })
+            expect(row).toMatchObject({ was: 2, now: 2.2, change: 10, up: true })
+        })
+
+        it('uses the same baseline for the weekly figure when asking about the usual one', () => {
+            const all = deliveriesFrom([heads, kilos, kilos, kilos].map((l, i) => ({ ...l, id: `x${i}`, invoice_id: `v${i}`, invoices: { ...l.invoices, invoice_number: `n${i}`, invoice_date: ['2026-11-20', '2026-12-02', '2026-12-05', '2026-12-08'][i] } })))
+            const kp = [...prices, { id: 'cab-c', product_id: 'cab', supplier_id: 's3', supplier_code: '0300', price_per_case: 12, units_per_case: 10, price_per_unit: 1.2, is_preferred: false }]
+            const kc = [...codes, { id: 'q2', supplier_id: 's3', supplier_code: '0300', price_id: 'cab-c', ignored: false }]
+            const [sug] = usualSuggestions(all, { ...W, prices: kp, codes: kc, versions: [], suppliers: SUPPLIERS })
+            expect(sug).toMatchObject({ usualFrom: 'recipes', usualPer: 1 })
+        })
+    })
+
+    // A report sent before it has none of this, and draws and says what it did.
+    it('leaves a report frozen before it as it was', () => {
+        const frozen = { moves: [], totals: { moves: 0 } }
+        expect(priceWords(frozen)).toEqual(['Nothing moved on prices this week and nothing came back.'])
+        expect(decisionsFrom(frozen)).toEqual([])
     })
 })

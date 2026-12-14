@@ -41,7 +41,7 @@ import useWhatWasOn from '@/components/reports/useWhatWasOn'
 import ReportWhatWasOn from '@/components/reports/ReportWhatWasOn'
 import useCleaningWeek from '@/components/reports/useCleaningWeek'
 import ReportCleaning from '@/components/reports/ReportCleaning'
-import { claimActions } from '@/lib/invoiceReport'
+import { claimActions, weeklyWords, fromAnotherSupplier } from '@/lib/invoiceReport'
 import {
     monthOf, monthFigures, monthBlockers, monthWarnings, monthOnline, weeksToday, overheadsUntyped, isMonthly,
     missingDaysHeld, monthDelivery, deliveryUntyped,
@@ -1399,12 +1399,17 @@ export default function ReportPage() {
     function makeUsual(item, key) {
         const to = livePrices.prices.find(p => p.id === item.priceId)
         const from = livePrices.prices.find(p => p.id === item.fromPriceId)
+        // Another supplier: the note keeps who it was before, which the price
+        // row moved from does not say (14 December 2026).
+        const across = fromAnotherSupplier(item)
+        const weekly = weeklyWords(item)
         return decidePrice(key, {
             title: `Make ${item.bought} the usual one?`,
             message: `Recipes with ${item.name} in them will cost it at ${fmtMoney(item.rowPer)} ${item.unit}, `
                 + `the price the Hub has for ${item.bought} (code ${item.code}), and the report will compare `
-                + 'everything else with it from now on. If that price is not what is paid now, the report '
-                + 'says so next.',
+                + 'everything else with it from now on. '
+                + (across ? `That moves it from ${item.usualSupplier} to ${item.supplier}${weekly ? `, ${weekly}` : ''}. ` : '')
+                + 'If that price is not what is paid now, the report says so next.',
             confirmLabel: 'Make it the usual one',
         }, async () => {
             if (!to || to.price_per_unit == null) return 'That price is not in the Hub any more. Reload the page.'
@@ -1415,7 +1420,10 @@ export default function ReportPage() {
             const { error: e2 } = await supabase.rpc('set_cost_row', { price: move.on })
             if (e2) return friendlyError(e2)
             const { error: e3 } = await supabase.from('product_price_events').insert({
-                ...move.event, note: `Bought as ${item.bought} three times in a row`,
+                ...move.event,
+                note: across
+                    ? `Bought from ${item.supplier} three times in a row. Was ${item.usualSupplier}`
+                    : `Bought as ${item.bought} three times in a row`,
             })
             return e3 ? friendlyError(e3) : null
         }, `${item.name} is costed from ${item.bought} now.`)
