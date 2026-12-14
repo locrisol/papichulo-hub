@@ -18,11 +18,12 @@ import { num, round2, fmtMoney } from '@/lib/format'
 import { weekStartOf, addDays, daysBetween, fullDate } from '@/lib/dates'
 import { recognisesSysco, readSyscoInvoice, readPackSize, packItems } from '@/lib/invoiceSysco'
 import { recognisesHenderson, readHendersonInvoice } from '@/lib/invoiceHenderson'
+import { recognisesConaty, readConatyInvoice } from '@/lib/invoiceConaty'
 import { documentStatus } from '@/lib/supplierDocuments'
 
 // Every format the Hub can read.
 //
-// One today. A second supplier is a row here and a file beside invoiceSysco,
+// One row a supplier. Another supplier is a row here and a file beside invoiceSysco,
 // and no screen changes, which is the whole reason the reader was kept separate
 // in the first place.
 //
@@ -37,6 +38,7 @@ export const READERS = [
         format: 'henderson', supplier: /\bhenderson\b/i, pricesLooseByItem: true,
         recognises: recognisesHenderson, read: readHendersonInvoice,
     },
+    { format: 'conaty', supplier: /\bconaty\b/i, recognises: recognisesConaty, read: readConatyInvoice },
 ]
 
 // Whether this supplier's loose lines are priced per item. Stored history has
