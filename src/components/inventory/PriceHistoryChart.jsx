@@ -237,8 +237,11 @@ export default function PriceHistoryChart({ series, unit = 'unit', height = 220 
                             return (
                                 <p key={line.id} className="flex items-center justify-between gap-4">
                                     <span className="inline-flex items-center gap-1.5">
+                                        {/* The ring, because the charcoal of the
+                                            product line is lost against the
+                                            dark green box. */}
                                         <span
-                                            className="w-2 h-2 rounded-sm flex-shrink-0"
+                                            className="w-2 h-2 rounded-sm flex-shrink-0 ring-1 ring-white/70"
                                             style={{ background: line.colour }}
                                             aria-hidden="true"
                                         />

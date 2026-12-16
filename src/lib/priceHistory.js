@@ -22,28 +22,18 @@
 import { num } from '@/lib/format'
 import { daysBetween, stampDay } from '@/lib/dates'
 import { niceMin, niceMax } from '@/lib/reportChart'
+import { fixedColours, OTHER_SUPPLIER_COLOURS, OTHER_SUPPLIER_GREY } from '@/lib/supplierColours'
 
-// The blue every chart in this app uses for the whole of something, with the
-// parts under it in their own colours. Here the whole is what the Hub costs
-// from and the parts are the suppliers who could have supplied it.
-export const PRODUCT_LINE = '#2C6FCF'
+// The heavy line: what the Hub costs from, with the suppliers who could have
+// supplied it drawn under it. Charcoal here and not the blue the report's totals
+// use, because Sysco is blue on every chart now and the two would read as one.
+// Checked against the seven supplier colours: it keeps the closest pair as far
+// apart as the seven alone, and is 15.9 to 1 against white.
+export const PRODUCT_LINE = '#222222'
 
-// Assigned in this order and never cycled.
-//
-// Checked rather than chosen by eye. Against the product's blue and against
-// each other these keep at least 10.9 of separation under protanopia,
-// deuteranopia and tritanopia, on the OKLab hundred point scale, and every one
-// of them clears 3:1 against white. A fourth was tried four ways and every
-// candidate collapsed against one of these under one kind of colour blindness,
-// which is why there are three.
-export const SUPPLIER_COLOURS = ['#C2410C', '#5B21B6', '#78716C']
-export const MOST_SUPPLIERS = SUPPLIER_COLOURS.length
-
-// **A supplier keeps its colour on every product.** Handed out by who invoiced
-// last, Conaty was orange on one product and purple on the next. The three
-// suppliers read line by line have a colour each, whichever are drawn; any
-// other takes a colour still free, in the order it invoiced.
-const NAMED_COLOURS = [[/\bsysco\b/i, 0], [/\bhenderson\b/i, 1], [/\bconaty\b/i, 2]]
+// Three keeps the chart readable: a fourth line is hard to tell from the rest,
+// and a sentence naming the one left off is better than a crowded plot.
+export const MOST_SUPPLIERS = 3
 
 // Nothing shorter than a month: a price that moves twice a year has nothing to
 // show over a fortnight. Nothing longer than a year, for the same reason the
@@ -143,10 +133,8 @@ export function withCostToday(points, today, cost) {
 // Everything the chart draws, in the order it is drawn.
 //
 // At most three suppliers, the three that invoiced most recently, and the rest
-// named rather than quietly left out. Three is what the colours can carry
-// without two of them looking the same to somebody who is colour blind, and a
-// fourth line drawn in a fourth colour would be worse than a sentence saying it
-// is not on the chart.
+// named rather than quietly left out. Three keeps the chart readable, and a
+// fourth line would be worse than a sentence saying it is not on the chart.
 export function seriesFor({ lines, events, suppliers, costToday = null, today = null }) {
     const points = pointsFromLines(lines)
     const named = id => (suppliers || []).find(s => s.id === id)?.name || 'A supplier'
@@ -155,11 +143,15 @@ export function seriesFor({ lines, events, suppliers, costToday = null, today = 
         .map(([id, list]) => ({ id, name: named(id), points: list, last: list[list.length - 1]?.date || '' }))
         .sort((a, b) => b.last.localeCompare(a.last))
 
+    // **A supplier keeps its colour on every product.** One whose name matches
+    // Sysco, Deli Meats, Henderson or Conaty wears that colour (if two match the
+    // same one, the one that invoiced more recently wears it and the other is
+    // ordinary). Any other takes purple, then teal, then grey, in ranked order.
     const top = ranked.slice(0, MOST_SUPPLIERS)
-    const fixed = top.map(one => NAMED_COLOURS.find(([word]) => word.test(one.name))?.[1] ?? null)
-    const free = SUPPLIER_COLOURS.map((_, i) => i).filter(i => !fixed.includes(i))
-    const drawn = top.map((one, i) => ({
-        ...one, colour: SUPPLIER_COLOURS[fixed[i] ?? free.shift()], heavy: false,
+    const own = fixedColours(top.map(one => ({ key: one.id, name: one.name })))
+    const spare = [...OTHER_SUPPLIER_COLOURS, OTHER_SUPPLIER_GREY]
+    const drawn = top.map(one => ({
+        ...one, colour: own.get(one.id) ?? spare.shift(), heavy: false,
     }))
 
     return {

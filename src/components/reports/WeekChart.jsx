@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { shortDate } from '@/lib/dates'
 import {
     RANGES, DEFAULT_RANGE, inRange, fromFirstFigure, scaleFor, aside, segments, isMissing,
     labelIndices, chartHeight, barSlot, barAt, barReach,
 } from '@/lib/reportChart'
 import { segmentTrack, segmentButton } from '@/lib/controlStyles'
-import { num } from '@/lib/format'
+import { rankSuppliers } from '@/lib/reportCharts'
+import { num, fmtPct } from '@/lib/format'
 
 // A week by week chart for the report.
 //
@@ -50,10 +51,14 @@ const MIN_W = 300
 // cost against net sales. On the delivery costs it cannot: what is worth
 // knowing about Deliveroo's bill is what share of Deliveroo's own takings it
 // was, not what share of the bill it was.
+// `suppliers` turns on the supplier colours: every supplier paid in the year,
+// and the colours go by name for four of them and by size over the weeks shown
+// for two more, so those two follow the range picked (see rankSuppliers).
 // `target` is a dashed line across the chart, { value, label }: the 30% a
 // platform is meant to keep under, on the delivery chart.
 export default function WeekChart({
-    rows, series, stacked = [], bars = false, shareOf, format, formatAxis, zero = true, empty, target = null,
+    rows, series: allSeries, stacked: allStacked = [], bars = false, shareOf, format, formatAxis, zero = true, empty,
+    target = null, suppliers = null,
 }) {
     const [range, setRange] = useState(DEFAULT_RANGE)
     const [at, setAt] = useState(null)
@@ -74,10 +79,14 @@ export default function WeekChart({
         return () => watch.disconnect()
     }, [])
 
-    const shown = inRange(fromFirstFigure(rows, series.map(s => s.key)), range)
+    const weeks = inRange(fromFirstFigure(rows, allSeries.map(s => s.key)), range)
+    const view = suppliers ? rankSuppliers(weeks, suppliers) : null
+    const shown = view ? view.rows : weeks
+    const series = view ? view.series : allSeries
+    const stacked = view ? view.stacked : allStacked
     const lines = series.filter(s => !stacked.includes(s.key))
 
-    const anything = shown.some(row => series.some(s => !isMissing(row[s.key])))
+    const anything = shown.some(row => allSeries.some(s => !isMissing(row[s.key])))
     if (shown.length === 0 || !anything) {
         return <p className="text-sm text-muted italic">{empty || 'Nothing to show yet.'}</p>
     }
@@ -346,32 +355,56 @@ export default function WeekChart({
                         {(bars
                             // Top of the bar first, as it reads on the chart, and
                             // only the suppliers that had something that week.
-                            ? [...series].reverse().filter(s => num(hovered[s.key]) !== 0)
+                            // Other stays when a credit inside it cancels a bill
+                            // to nothing, so the two suppliers are still named.
+                            ? [...series].reverse().filter(s => num(hovered[s.key]) !== 0
+                                || (s.key === 'sp_other' && hovered.otherParts?.length > 0))
                             : series).map(s => (
-                            <p key={s.key} className="flex items-center justify-between gap-4">
-                                <span className="inline-flex items-center gap-1.5">
-                                    <span
-                                        className="w-2 h-2 rounded-sm flex-shrink-0"
-                                        style={{ background: s.colour }}
-                                        aria-hidden="true"
-                                    />
-                                    {s.label}
-                                </span>
-                                <span className="font-bold tabular-nums">
-                                    {isMissing(hovered[s.key]) ? (
-                                        <span className="font-normal opacity-60">not written up</span>
-                                    ) : (
-                                        <>
-                                            {format(num(hovered[s.key]))}
-                                            {(s.shareOf || shareOf) && (
-                                                <span className="font-normal opacity-70 ml-1">
-                                                    {aside(shown, at, s.key, s.shareOf || shareOf)}
+                            <Fragment key={s.key}>
+                                <p className="flex items-center justify-between gap-4">
+                                    <span className="inline-flex items-center gap-1.5">
+                                        {/* The ring, because the darker supplier colours
+                                            are lost against the dark green tooltip. */}
+                                        <span
+                                            className="w-2 h-2 rounded-sm flex-shrink-0 ring-1 ring-white/70"
+                                            style={{ background: s.colour }}
+                                            aria-hidden="true"
+                                        />
+                                        {s.label}
+                                    </span>
+                                    <span className="font-bold tabular-nums">
+                                        {isMissing(hovered[s.key]) ? (
+                                            <span className="font-normal opacity-60">not written up</span>
+                                        ) : (
+                                            <>
+                                                {format(num(hovered[s.key]))}
+                                                {(s.shareOf || shareOf) && (
+                                                    <span className="font-normal opacity-70 ml-1">
+                                                        {aside(shown, at, s.key, s.shareOf || shareOf)}
+                                                    </span>
+                                                )}
+                                            </>
+                                        )}
+                                    </span>
+                                </p>
+                                {/* Who is in Other, by name, so its block is not a mystery. */}
+                                {s.key === 'sp_other' && (hovered.otherParts || []).map(p => (
+                                    <p
+                                        key={p.key}
+                                        className="flex items-center justify-between gap-4 pl-3.5 text-[11px] opacity-80"
+                                    >
+                                        <span>{p.label}</span>
+                                        <span className="tabular-nums">
+                                            {format(p.amount)}
+                                            {num(hovered[shareOf]) !== 0 && (
+                                                <span className="opacity-70 ml-1">
+                                                    {fmtPct((p.amount / num(hovered[shareOf])) * 100)}
                                                 </span>
                                             )}
-                                        </>
-                                    )}
-                                </span>
-                            </p>
+                                        </span>
+                                    </p>
+                                ))}
+                            </Fragment>
                         ))}
                         {bars && shareOf && (
                             <p className="flex items-center justify-between gap-4 border-t border-white/20 mt-1 pt-1">

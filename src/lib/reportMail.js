@@ -65,6 +65,7 @@ export async function uploadCharts({ reportId, rows, onlinePlatforms, corporateP
                 width: MAIL_WIDTH,
                 title: spec.title,
                 target: spec.target,
+                suppliers: spec.suppliers,
             })
         } catch (err) {
             // One chart that would not draw is not a reason to stop a report
