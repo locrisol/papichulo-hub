@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import {
-    chartSpecs, deliveryRates, supplierWeeks, SUPPLIER_COLOURS, OTHER_SUPPLIERS, MAIL_CHART_ORDER,
+    chartSpecs, deliveryRates, supplierWeeks, rankSuppliers, OTHER_SUPPLIERS, MAIL_CHART_ORDER,
 } from '@/lib/reportCharts'
-import { scaleFor, weeksBack, barReach, barSlot, barAt } from '@/lib/reportChart'
+import { FIXED_SUPPLIERS, OTHER_SUPPLIER_COLOURS } from '@/lib/supplierColours'
+import { scaleFor, weeksBack, barReach, barSlot, barAt, inRange, fromFirstFigure } from '@/lib/reportChart'
+import { chartPlan } from '@/lib/reportChartImage'
 import { reportFigures } from '@/lib/weeklyReport'
 
 const DELIVEROO = { id: 'p1', name: 'Deliveroo' }
@@ -70,11 +72,12 @@ describe('spent with each supplier', () => {
         row(W4, 'food', 300, 's2'),
     ]
 
-    it('gives the biggest supplier the first colour and the bottom of the bar', () => {
-        const { suppliers } = supplierWeeks({ spend, weeks: WEEKS, names })
+    it('gives the biggest supplier the bottom of the bar and each named supplier its colour', () => {
+        const { suppliers, rows } = supplierWeeks({ spend, weeks: WEEKS, names })
         expect(suppliers.map(s => s.label)).toEqual(['Sysco', 'Deli Meats', 'Henderson'])
-        expect(suppliers.map(s => s.colour)).toEqual(SUPPLIER_COLOURS.slice(0, 3))
-        const spec = chartSpecs({ suppliers: suppliers }).suppliers
+        const view = rankSuppliers(WEEKS.map(w => ({ week: w, ...rows.get(w) })), suppliers)
+        expect(view.series.map(s => s.colour)).toEqual(['#2060AF', '#D1312B', '#2E7C34'])
+        const spec = chartSpecs({ suppliers }).suppliers
         expect(spec.stacked).toEqual(suppliers.map(s => s.key))
         expect(spec.series.map(s => s.label)).toEqual(['Sysco', 'Deli Meats', 'Henderson'])
         expect(spec.bars).toBe(true)
@@ -83,9 +86,44 @@ describe('spent with each supplier', () => {
         expect(spec.shareOf).toBe('spendTotal')
     })
 
-    it('uses the five colours as they were checked, in order', () => {
-        expect(SUPPLIER_COLOURS).toEqual(['#1F4E5F', '#BC552B', '#8AA9B4', '#6B6459', '#E3B23C'])
-        expect(SUPPLIER_COLOURS).not.toContain(OTHER_SUPPLIERS.colour)
+    // The script that checked them (contrast against white, and CIEDE2000 under
+    // normal sight, deuteranopia, protanopia and tritanopia, Machado 2009) found
+    // at least 3 to 1 and a closest pair 22 apart (9.7 under colour blindness).
+    it('holds exactly the seven colours he picked on 16 December 2026', () => {
+        expect(FIXED_SUPPLIERS.map(f => f.colour)).toEqual(['#2060AF', '#D1312B', '#2E7C34', '#D97800'])
+        expect(OTHER_SUPPLIER_COLOURS).toEqual(['#7B3D7E', '#008C8F'])
+        expect(OTHER_SUPPLIERS.colour).toBe('#6A6B6B')
+        expect(OTHER_SUPPLIERS.label).toBe('Other')
+        const all = [...FIXED_SUPPLIERS.map(f => f.colour), ...OTHER_SUPPLIER_COLOURS, OTHER_SUPPLIERS.colour]
+        expect(new Set(all).size).toBe(7)
+        expect('Sysco Ireland').toMatch(FIXED_SUPPLIERS[0].match)
+        expect('Deli Meats Ireland').toMatch(FIXED_SUPPLIERS[1].match)
+        expect('Henderson Foodservice').toMatch(FIXED_SUPPLIERS[2].match)
+        expect('Conaty').toMatch(FIXED_SUPPLIERS[3].match)
+        // Whole words only, so a name that merely contains one is not taken for it.
+        for (const other of ['Syscology', 'Hendersons Bakery', 'Deli-Meats', 'Conatys']) {
+            expect(FIXED_SUPPLIERS.some(f => f.match.test(other))).toBe(false)
+        }
+    })
+
+    it('passes a colour on when one name matches two of the four', () => {
+        const pool = [
+            { id: 'a', key: 'sp_a', label: 'Sysco Henderson Ltd' },
+            { id: 'b', key: 'sp_b', label: 'Henderson Foodservice' },
+        ]
+        const view = rankSuppliers([{ week: W1, sp_a: 500, sp_b: 100, spendTotal: 600 }], pool)
+        expect(view.series.find(s => s.key === 'sp_a').colour).toBe('#2060AF')
+        expect(view.series.find(s => s.key === 'sp_b').colour).toBe('#2E7C34')
+    })
+
+    it('gives no colour to a supplier whose bill and credit net to a rounding speck', () => {
+        const pool = [
+            { id: 'a', key: 'sp_a', label: 'Sysco Ireland' },
+            { id: 'b', key: 'sp_b', label: 'Dust Ltd' },
+        ]
+        const view = rankSuppliers([{ week: W1, sp_a: 500, sp_b: 0.1 + 0.2 - 0.3, spendTotal: 500 }], pool)
+        expect(view.series.map(s => s.key)).toEqual(['sp_a'])
+        expect(view.rows[0].otherParts).toEqual([])
     })
 
     it('adds up, week by week, to what the report counts as food, packaging and cleaning', () => {
@@ -115,27 +153,190 @@ describe('spent with each supplier', () => {
         expect(rows.get(W4).sp_s2).toBe(300)
     })
 
-    it('groups everything past the fifth supplier, and money with no supplier, as Other', () => {
-        const many = [
-            row(W1, 'food', 700, 's1'), row(W1, 'food', 600, 's2'), row(W1, 'food', 500, 's3'),
-            row(W1, 'food', 400, 's4'), row(W1, 'food', 300, 's5'),
-            row(W1, 'food', 200, 's6'), row(W2, 'food', 100, 's7'), row(W2, 'food', 25, null, 'claim'),
-        ]
+    // Seven suppliers and money with no supplier. Sysco 700 down to Bakery 100.
+    const many = [
+        row(W1, 'food', 700, 's1'), row(W1, 'food', 600, 's2'), row(W1, 'food', 500, 's3'),
+        row(W1, 'food', 400, 's4'), row(W1, 'food', 300, 's5'),
+        row(W1, 'food', 200, 's6'), row(W1, 'food', 150, 's7'), row(W2, 'food', 25, null, 'claim'),
+    ]
+    const shownRows = (data, weeks = WEEKS) => {
+        const made = supplierWeeks({ spend: data, weeks: WEEKS, names })
+        return { pool: made.suppliers, rows: weeks.map(w => ({ week: w, ...made.rows.get(w) })) }
+    }
+
+    it('keeps every supplier paid in the year, with no colour yet, and a column each', () => {
         const { suppliers, rows } = supplierWeeks({ spend: many, weeks: WEEKS, names })
-        expect(suppliers.map(s => s.label)).toEqual(['Sysco', 'Deli Meats', 'Henderson', 'Cullen', 'Conaty', 'Other'])
-        expect(suppliers.slice(0, 5).map(s => s.colour)).toEqual(SUPPLIER_COLOURS)
-        const other = suppliers[5]
-        expect(other.colour).toBe(OTHER_SUPPLIERS.colour)
-        expect(SUPPLIER_COLOURS).not.toContain(other.colour)
-        expect(rows.get(W1)[other.key]).toBe(200)
-        expect(rows.get(W2)[other.key]).toBe(125)
-        // Other is the top block, and the sums still hold.
-        expect(rows.get(W1).spendTotal).toBe(2700)
+        expect(suppliers.map(s => s.label)).toEqual([
+            'Sysco', 'Deli Meats', 'Henderson', 'Cullen', 'Conaty', 'Corner shop', 'Bakery', 'No supplier',
+        ])
+        expect(suppliers.every(s => s.colour === undefined)).toBe(true)
+        expect(rows.get(W1).sp_s7).toBe(150)
+        expect(rows.get(W2).sp_none).toBe(25)
+        expect(rows.get(W1).spendTotal).toBe(2850)
     })
 
-    it('has no Other block when five suppliers or fewer were paid', () => {
-        const { suppliers } = supplierWeeks({ spend, weeks: WEEKS, names })
-        expect(suppliers.some(s => s.key === OTHER_SUPPLIERS.key)).toBe(false)
+    it('gives the four by name and the two biggest others a colour, and the rest and no supplier go to Other', () => {
+        const { pool, rows } = shownRows(many)
+        const view = rankSuppliers(rows, pool)
+        expect(view.series.map(s => s.label)).toEqual([
+            'Sysco', 'Deli Meats', 'Henderson', 'Cullen', 'Conaty', 'Corner shop', 'Other',
+        ])
+        expect(view.series.slice(0, 6).map(s => s.colour))
+            .toEqual(['#2060AF', '#D1312B', '#2E7C34', '#7B3D7E', '#D97800', '#008C8F'])
+        expect(view.series[6].colour).toBe(OTHER_SUPPLIERS.colour)
+        expect(view.stacked).toEqual(view.series.map(s => s.key))
+        expect(view.rows[0].sp_other).toBe(150)
+        expect(view.rows[1].sp_other).toBe(25)
+        expect(view.rows[0].otherParts).toEqual([{ key: 'sp_s7', label: 'Bakery', amount: 150 }])
+        expect(view.rows[1].otherParts).toEqual([{ key: 'sp_none', label: 'No supplier', amount: 25 }])
+        // The blocks drawn, Other included, add up to the week's whole bill.
+        for (const r of view.rows) {
+            expect(view.stacked.reduce((t, k) => t + r[k], 0)).toBeCloseTo(r.spendTotal, 2)
+        }
+    })
+
+    it('keeps Other and its names when a credit inside it cancels a bill to nothing', () => {
+        const pool = Array.from({ length: 4 }, (_, i) => ({ id: `s${i}`, key: `sp_s${i}`, label: `Supplier ${i}` }))
+        const r = { week: W1, sp_s0: 1000, sp_s1: 900, sp_s2: 40, sp_s3: -40, spendTotal: 1900 }
+        const view = rankSuppliers([r], pool)
+        expect(view.series.map(s => s.label)).toEqual(['Supplier 0', 'Supplier 1', 'Other'])
+        expect(view.rows[0].sp_other).toBe(0)
+        expect(view.rows[0].otherParts.map(p => p.amount)).toEqual([40, -40])
+    })
+
+    it('has no Other block when everyone paid has a colour', () => {
+        const { pool, rows } = shownRows(spend)
+        expect(rankSuppliers(rows, pool).series.some(s => s.key === OTHER_SUPPLIERS.key)).toBe(false)
+    })
+
+    // The owner's report of 16 December: a supplier that stopped buying kept a
+    // colour while Conaty and Keelings, newer, were lost in the grey.
+    describe('colours follow the weeks shown', () => {
+        const long = weeksBack('2026-12-06', 52)
+        const last = long[long.length - 1]
+        const in3m = long.slice(-13)
+        const old = long[10]
+        const nine = ['Sysco', 'Deli Meats', 'Henderson', 'Cullen and Bohan', 'BWG', 'Sherpack', 'Zeus']
+        const ids = new Map(nine.map((n, i) => [`x${i}`, n]).concat([['c', 'Conaty'], ['k', 'Keelings']]))
+        const data = [
+            row(old, 'food', 5000, 'x0'), row(old, 'food', 3000, 'x1'), row(old, 'food', 2000, 'x2'),
+            row(old, 'food', 1500, 'x3'), row(old, 'food', 1450, 'x4'),
+            row(old, 'food', 900, 'x5'), row(old, 'food', 800, 'x6'),
+            row(last, 'food', 1200, 'x0'), row(last, 'food', 900, 'x1'), row(last, 'food', 700, 'x2'),
+            row(last, 'food', 600, 'x3'), row(last, 'food', 500, 'x5'),
+            row(last, 'food', 400, 'c'), row(last, 'food', 300, 'k'),
+        ]
+        const made = supplierWeeks({ spend: data, weeks: long, names: ids })
+        const view = range => rankSuppliers(range.map(w => ({ week: w, ...made.rows.get(w) })), made.suppliers)
+
+        it('over a year BWG, who stopped, still has a colour, and small Conaty keeps its own', () => {
+            const year = view(long)
+            expect(year.series.map(s => s.label)).toContain('BWG')
+            expect(year.series.find(s => s.label === 'Conaty').colour).toBe('#D97800')
+            expect(year.series.map(s => s.label)).not.toContain('Sherpack')
+        })
+
+        it('over three months BWG has no colour and no entry, and Conaty has one', () => {
+            const v = view(in3m)
+            const labels = v.series.map(s => s.label)
+            expect(labels).not.toContain('BWG')
+            expect(labels).not.toContain('Zeus')
+            expect(labels).toEqual(['Sysco', 'Deli Meats', 'Henderson', 'Cullen and Bohan', 'Sherpack', 'Conaty', 'Other'])
+            expect(v.series.map(s => s.colour))
+                .toEqual(['#2060AF', '#D1312B', '#2E7C34', '#7B3D7E', '#008C8F', '#D97800', OTHER_SUPPLIERS.colour])
+            // Keelings is the third ordinary supplier over those weeks, so it is Other, by name.
+            expect(v.rows[v.rows.length - 1].otherParts).toEqual([{ key: 'sp_k', label: 'Keelings', amount: 300 }])
+        })
+
+        it('keeps the four named suppliers on the same colour in every range, even a small Conaty', () => {
+            const want = { Sysco: '#2060AF', 'Deli Meats': '#D1312B', Henderson: '#2E7C34', Conaty: '#D97800' }
+            for (const range of [long, in3m]) {
+                const series = view(range).series
+                for (const [label, colour] of Object.entries(want)) {
+                    expect(series.find(s => s.label === label)).toMatchObject({ colour })
+                }
+            }
+            // Conaty is smaller than Cullen and Sherpack here and still orange.
+            expect(view(in3m).series.map(s => s.label).indexOf('Conaty'))
+                .toBeGreaterThan(view(in3m).series.map(s => s.label).indexOf('Sherpack'))
+        })
+
+        it('gives the page and the mail the same colours for the same weeks', () => {
+            const rows = long.map(w => ({ week: w, ...made.rows.get(w) }))
+            const spec = chartSpecs({ suppliers: made.suppliers }).suppliers
+            for (const range of ['1m', '3m', '6m', '12m']) {
+                const shown = inRange(fromFirstFigure(rows, spec.series.map(s => s.key)), range)
+                const mail = chartPlan({ rows, series: spec.series, stacked: spec.stacked, suppliers: spec.suppliers, range })
+                expect(mail.series).toEqual(rankSuppliers(shown, made.suppliers).series)
+            }
+        })
+    })
+
+    // The rule of 16 December 2026, on hand-made rows so each case stands alone.
+    describe('who wears which colour', () => {
+        const mk = (label, i) => ({ id: `i${i}`, key: `sp_i${i}`, label })
+        const view = (named, amounts, none = 0) => {
+            const pool = named.map(mk)
+            if (none) pool.push({ id: null, key: 'sp_none', label: 'No supplier' })
+            const rows = amounts.map((a, w) => {
+                const r = { week: `w${w}`, spendTotal: 0 }
+                for (const p of pool) {
+                    r[p.key] = p.id ? (a[named.indexOf(p.label)] || 0) : none
+                    r.spendTotal += r[p.key]
+                }
+                return r
+            })
+            return { pool, ...rankSuppliers(rows, pool) }
+        }
+        const by = v => Object.fromEntries(v.series.map(s => [s.label, s.colour]))
+
+        it('gives the four their own colours by live name, whatever the range', () => {
+            const names = ['Sysco Ireland', 'Deli Meats Ireland', 'Henderson Foodservice', 'Conaty', 'Cullen', 'Bakery']
+            for (const amounts of [[[100, 90, 80, 5, 70, 60]], [[100, 90, 80, 5, 70, 60], [1, 1, 1, 1, 1, 1]]]) {
+                expect(by(view(names, amounts))).toMatchObject({
+                    'Sysco Ireland': '#2060AF', 'Deli Meats Ireland': '#D1312B',
+                    'Henderson Foodservice': '#2E7C34', Conaty: '#D97800',
+                })
+            }
+        })
+
+        it('gives the two biggest others purple then teal, and a third goes to Other by name', () => {
+            const v = view(['Cullen', 'Bakery', 'Keelings', 'Sysco'], [[300, 200, 100, 50]])
+            expect(by(v)).toEqual({ Sysco: '#2060AF', Cullen: '#7B3D7E', Bakery: '#008C8F', Other: '#6A6B6B' })
+            expect(v.rows[0].otherParts).toEqual([{ key: 'sp_i2', label: 'Keelings', amount: 100 }])
+        })
+
+        it('breaks a tie between others by name', () => {
+            const v = view(['Zeta', 'Alpha', 'Mid'], [[100, 100, 100]])
+            expect(by(v)).toMatchObject({ Alpha: '#7B3D7E', Mid: '#008C8F', Other: '#6A6B6B' })
+        })
+
+        it('has no entry for a fixed supplier with nothing in the range', () => {
+            const v = view(['Sysco', 'Conaty', 'Cullen'], [[100, 0, 50]])
+            expect(v.series.map(s => s.label)).toEqual(['Sysco', 'Cullen'])
+            expect(v.stacked).not.toContain('sp_i1')
+        })
+
+        it('lets the bigger of two Sysco names wear the blue and treats the smaller as ordinary', () => {
+            const v = view(['Sysco Ireland', 'Sysco Frozen', 'Cullen'], [[500, 900, 100]])
+            expect(by(v)).toEqual({ 'Sysco Frozen': '#2060AF', 'Sysco Ireland': '#7B3D7E', Cullen: '#008C8F' })
+        })
+
+        it('keeps money with no supplier in Other, never a fixed colour', () => {
+            const v = view(['Sysco', 'Cullen'], [[100, 50]], 500)
+            expect(by(v)).toEqual({ Sysco: '#2060AF', Cullen: '#7B3D7E', Other: '#6A6B6B' })
+            expect(v.rows[0].otherParts).toEqual([{ key: 'sp_none', label: 'No supplier', amount: 500 }])
+        })
+
+        it('orders the series by total, biggest first, Other last, and adds up to the bill', () => {
+            const names = ['Conaty', 'Sysco', 'Cullen', 'Bakery', 'Keelings', 'Deli Meats']
+            const v = view(names, [[400, 100, 700, 300, 50, 200], [10, 20, 30, 40, 5, 60]], 25)
+            expect(v.series.map(s => s.label)).toEqual(['Cullen', 'Conaty', 'Bakery', 'Deli Meats', 'Sysco', 'Other'])
+            expect(v.series[v.series.length - 1].key).toBe(OTHER_SUPPLIERS.key)
+            for (const r of v.rows) {
+                expect(v.stacked.reduce((t, k) => t + r[k], 0)).toBeCloseTo(r.spendTotal, 6)
+            }
+        })
     })
 
     it('ignores rows outside the weeks asked for', () => {
@@ -146,6 +347,7 @@ describe('spent with each supplier', () => {
     it('has no series, so no chart, in a year with no invoices', () => {
         const { suppliers } = supplierWeeks({ spend: [], weeks: WEEKS, names })
         expect(suppliers).toEqual([])
+        expect(rankSuppliers([], suppliers).series).toEqual([])
         expect(chartSpecs({ suppliers }).suppliers.suppliers).toEqual([])
     })
 
@@ -161,7 +363,7 @@ describe('spent with each supplier', () => {
         const without = chartSpecs({ onlinePlatforms: [DELIVEROO], corporatePlatforms: [UBER], deliveryTarget: 30 })
         const withSuppliers = chartSpecs({
             onlinePlatforms: [DELIVEROO], corporatePlatforms: [UBER], deliveryTarget: 30,
-            suppliers: [{ id: 's1', key: 'sp_s1', label: 'Sysco', colour: SUPPLIER_COLOURS[0] }],
+            suppliers: [{ id: 's1', key: 'sp_s1', label: 'Sysco' }],
         })
         for (const key of ['sales', 'delivery', 'earnings', 'online', 'corporate']) {
             // Without the functions, which are new closures on every call.

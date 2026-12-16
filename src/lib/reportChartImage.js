@@ -21,6 +21,7 @@ import { shortDate } from '@/lib/dates'
 import {
     inRange, fromFirstFigure, scaleFor, segments, isMissing, labelIndices, DEFAULT_RANGE, barSlot, barReach,
 } from '@/lib/reportChart'
+import { rankSuppliers } from '@/lib/reportCharts'
 import { num, fmtMoney } from '@/lib/format'
 
 // The width the mail's own tables are built to, so a chart is exactly as wide
@@ -65,10 +66,17 @@ const BAND_ALPHA = 0.3
 
 // What the picture is made of, worked out before anything is drawn so the
 // height is known and the caller can be told when there is nothing to draw.
-export function chartPlan({ rows, series, range = DEFAULT_RANGE }) {
-    const shown = inRange(fromFirstFigure(rows, series.map(s => s.key)), range)
-    const anything = shown.some(row => series.some(s => !isMissing(row[s.key])))
-    return { shown, anything: shown.length > 0 && anything }
+//
+// `suppliers` is every supplier paid, and the colours go by name for four and
+// by size for two more over the weeks this picture draws, as on the page.
+export function chartPlan({ rows, series, stacked = [], suppliers = null, range = DEFAULT_RANGE }) {
+    const weeks = inRange(fromFirstFigure(rows, series.map(s => s.key)), range)
+    const anything = weeks.some(row => series.some(s => !isMissing(row[s.key])))
+    if (suppliers) {
+        const view = rankSuppliers(weeks, suppliers)
+        return { shown: view.rows, series: view.series, stacked: view.stacked, anything: weeks.length > 0 && anything }
+    }
+    return { shown: weeks, series, stacked, anything: weeks.length > 0 && anything }
 }
 
 // The key, wrapped onto as many rows as it needs.
@@ -119,10 +127,12 @@ function drawKey(c, rows, top, bars = false) {
 // The canvas is sized in here rather than by the caller, because the caller has
 // no business knowing about SCALE and would get it wrong once.
 export function drawChart(canvas, {
-    rows, series, stacked = [], bars = false, format, formatAxis, zero = true,
-    width = MAIL_WIDTH, height = HEIGHT, range = DEFAULT_RANGE, title, target = null,
+    rows, series: allSeries, stacked: allStacked = [], bars = false, format, formatAxis, zero = true,
+    width = MAIL_WIDTH, height = HEIGHT, range = DEFAULT_RANGE, title, target = null, suppliers = null,
 }) {
-    const { shown, anything } = chartPlan({ rows, series, range })
+    const { shown, series, stacked, anything } = chartPlan({
+        rows, series: allSeries, stacked: allStacked, suppliers, range,
+    })
     if (!anything) return false
 
     const rowsOfKey = keyLines(series, width)

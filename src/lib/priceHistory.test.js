@@ -1,10 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import {
-    PRODUCT_LINE, SUPPLIER_COLOURS, MOST_SUPPLIERS, PRICE_RANGES,
+    PRODUCT_LINE, MOST_SUPPLIERS, PRICE_RANGES,
     pointsFromLines, pointsFromEvents, seriesFor, rangesFor, defaultRange,
     stepCorners, withinWindow, priceScale, costedEvents, withCostToday,
 } from '@/lib/priceHistory'
 import { daysBetween } from '@/lib/dates'
+import { FIXED_SUPPLIERS, OTHER_SUPPLIER_COLOURS, OTHER_SUPPLIER_GREY } from '@/lib/supplierColours'
+import { rankSuppliers } from '@/lib/reportCharts'
 
 function line(date, perUnit, over = {}) {
     return {
@@ -27,14 +29,13 @@ const SUPPLIERS = [
 ]
 
 describe('the colours', () => {
-    // Checked rather than chosen by eye: against the product's blue and against
-    // each other these keep at least 10.9 of separation under all three kinds of
-    // colour blindness, on the OKLab hundred point scale.
-    it('is one for the product and three for suppliers', () => {
-        expect(PRODUCT_LINE).toBe('#2C6FCF')
-        expect(SUPPLIER_COLOURS).toHaveLength(3)
+    // Checked against the seven supplier colours: the closest pair stays as far
+    // apart as with the seven alone, and it is well over 7 to 1 against white.
+    it('makes the product line charcoal and at most three suppliers', () => {
+        expect(PRODUCT_LINE).toBe('#222222')
         expect(MOST_SUPPLIERS).toBe(3)
-        expect(SUPPLIER_COLOURS).not.toContain(PRODUCT_LINE)
+        const all = [...FIXED_SUPPLIERS.map(f => f.colour), ...OTHER_SUPPLIER_COLOURS, OTHER_SUPPLIER_GREY]
+        expect(all).not.toContain(PRODUCT_LINE)
     })
 })
 
@@ -152,9 +153,73 @@ describe('the lines the chart draws', () => {
         line('2026-01-04', 3.5, { supplier_id: 's4' }),
     ]
 
-    it('gives each supplier its own colour, in order', () => {
+    // None of these four names has a colour of its own, so they take purple,
+    // then teal, then grey, in the order they invoiced.
+    it('gives suppliers with no colour of their own purple, teal, then grey', () => {
         const series = seriesFor({ lines, events: [], suppliers: SUPPLIERS })
-        expect(series.suppliers.map(s => s.colour)).toEqual(SUPPLIER_COLOURS)
+        expect(series.suppliers.map(s => s.colour)).toEqual(['#7B3D7E', '#008C8F', '#6A6B6B'])
+        const two = seriesFor({ lines: lines.slice(0, 2), events: [], suppliers: SUPPLIERS })
+        expect(two.suppliers.map(s => s.colour)).toEqual(['#7B3D7E', '#008C8F'])
+    })
+
+    it('draws the four named suppliers in their own colours', () => {
+        const names = [
+            { id: 'a', name: 'Sysco Ireland' }, { id: 'b', name: 'Henderson Foodservice' },
+            { id: 'c', name: 'Conaty' }, { id: 'd', name: 'Deli Meats Ireland' },
+        ]
+        const colourOf = ids => Object.fromEntries(seriesFor({
+            lines: ids.map((id, i) => line('2026-12-0' + (9 - i), 1, { supplier_id: id })),
+            events: [], suppliers: names,
+        }).suppliers.map(s => [s.name, s.colour]))
+        expect(colourOf(['a', 'b', 'c'])).toEqual({
+            'Sysco Ireland': '#2060AF', 'Henderson Foodservice': '#2E7C34', Conaty: '#D97800',
+        })
+        expect(colourOf(['d', 'a'])).toEqual({ 'Deli Meats Ireland': '#D1312B', 'Sysco Ireland': '#2060AF' })
+    })
+
+    it('lets the more recent of two matching suppliers wear the colour', () => {
+        const names = [{ id: 'a', name: 'Sysco Ireland' }, { id: 'b', name: 'Sysco Cork' }]
+        const drawn = seriesFor({
+            lines: [line('2026-12-07', 1, { supplier_id: 'b' }), line('2026-12-06', 1, { supplier_id: 'a' })],
+            events: [], suppliers: names,
+        }).suppliers
+        expect(drawn.map(s => s.colour)).toEqual(['#2060AF', '#7B3D7E'])
+    })
+
+    it('puts every ordinary supplier after the fixed ones in the free colours', () => {
+        const names = [{ id: 'a', name: 'Sysco Ireland' }, ...SUPPLIERS]
+        const drawn = seriesFor({
+            lines: [
+                line('2026-12-07', 1, { supplier_id: 's1' }), line('2026-12-06', 1, { supplier_id: 'a' }),
+                line('2026-12-05', 1, { supplier_id: 's2' }),
+            ],
+            events: [], suppliers: names,
+        }).suppliers
+        expect(drawn.map(s => s.colour)).toEqual(['#7B3D7E', '#2060AF', '#008C8F'])
+    })
+
+    it('gives the four the same colours as the report chart, with others about', () => {
+        const names = [{ id: 'h', name: 'Henderson Foodservice' }, { id: 'x', name: 'Keelings' }, { id: 's', name: 'Sysco Ireland' }]
+        const onPrice = seriesFor({
+            lines: [
+                line('2026-12-07', 1, { supplier_id: 'h' }), line('2026-12-06', 1, { supplier_id: 'x' }),
+                line('2026-12-05', 1, { supplier_id: 's' }),
+            ],
+            events: [], suppliers: names,
+        }).suppliers
+        const pool = names.map(n => ({ id: n.id, key: `sp_${n.id}`, label: n.name }))
+        const onReport = rankSuppliers([{ sp_h: 10, sp_x: 500, sp_s: 20 }], pool).series
+        for (const id of ['h', 's']) {
+            expect(onPrice.find(s => s.id === id).colour).toBe(onReport.find(s => s.key === `sp_${id}`).colour)
+        }
+        expect(onPrice.find(s => s.id === 's').colour).toBe('#2060AF')
+        expect(onPrice.find(s => s.id === 'h').colour).toBe('#2E7C34')
+    })
+
+    it('keeps the product line apart from every supplier colour', () => {
+        const all = [...FIXED_SUPPLIERS.map(f => f.colour), ...OTHER_SUPPLIER_COLOURS, OTHER_SUPPLIER_GREY]
+        expect(all).not.toContain(PRODUCT_LINE)
+        expect(seriesFor({ lines: [], events: [], suppliers: [] }).product.colour).toBe('#222222')
     })
 
     // Conaty was orange on one product and purple on the next, by who had
@@ -179,8 +244,7 @@ describe('the lines the chart draws', () => {
         expect(other.find(s => s.id === 's2').colour).not.toBe(one.Conaty)
     })
 
-    // Three is what the colours can carry without two of them looking the same
-    // to somebody who is colour blind.
+    // Three keeps the chart readable.
     it('draws three, the three that invoiced most recently', () => {
         const series = seriesFor({ lines, events: [], suppliers: SUPPLIERS })
         expect(series.suppliers.map(s => s.id)).toEqual(['s1', 's2', 's3'])
