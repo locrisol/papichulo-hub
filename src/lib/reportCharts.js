@@ -256,7 +256,10 @@ export function chartSpecs({ onlinePlatforms = [], corporatePlatforms = [], deli
     specs.suppliers = {
         title: 'Spent with each supplier',
         caption: 'Hover a week, or tap it on a phone, for the euro and the share each supplier took.',
-        mailCaption: 'Spent with each supplier, week by week.',
+        mailCaption: 'Spent with each supplier, week by week, over the last three months.',
+        // His call, 16 December 2026: three months is what matters for who we
+        // buy from, so the mail draws 13 weeks. The page keeps its buttons.
+        mailRange: '3m',
         bars: true,
         pageHeading: true,
         // The pool: every supplier paid in the year, with no colour yet. The

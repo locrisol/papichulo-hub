@@ -74,7 +74,11 @@ export function chartPlan({ rows, series, stacked = [], suppliers = null, range 
     const anything = weeks.some(row => series.some(s => !isMissing(row[s.key])))
     if (suppliers) {
         const view = rankSuppliers(weeks, suppliers)
-        return { shown: view.rows, series: view.series, stacked: view.stacked, anything: weeks.length > 0 && anything }
+        // Nobody paid in these weeks is nothing to draw, even with the year's
+        // suppliers on the list: three months with no invoices would otherwise
+        // send an empty frame.
+        const drawn = weeks.length > 0 && anything && view.series.length > 0
+        return { shown: view.rows, series: view.series, stacked: view.stacked, anything: drawn }
     }
     return { shown: weeks, series, stacked, anything: weeks.length > 0 && anything }
 }

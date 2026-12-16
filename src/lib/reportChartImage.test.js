@@ -247,6 +247,14 @@ describe('drawChart, stacked bars', () => {
 
     // The mail ranks over the weeks it draws: a supplier that only bought early
     // has a colour over the whole run and none over the last month.
+    it('draws nothing when nobody was paid in the weeks it covers', () => {
+        const pool = [{ id: 's0', key: 'sp_s0', label: 'Sysco Ireland' }]
+        const rowsOf = Array.from({ length: 30 }, (_, i) => ({ week: week(i), sp_s0: i < 10 ? 500 : 0, spendTotal: i < 10 ? 500 : 0 }))
+        const s = chartSpecs({ suppliers: pool }).suppliers
+        expect(chartPlan({ rows: rowsOf, series: s.series, stacked: s.stacked, suppliers: pool, range: '3m' }).anything).toBe(false)
+        expect(chartPlan({ rows: rowsOf, series: s.series, stacked: s.stacked, suppliers: pool }).anything).toBe(true)
+    })
+
     it('ranks over the weeks the picture draws', () => {
         const pool = ['Sysco', 'A', 'B', 'C', 'D', 'E', 'Old', 'New'].map((label, i) => ({ id: `s${i}`, key: `sp_s${i}`, label }))
         const rowsOf = Array.from({ length: 30 }, (_, i) => {
@@ -287,5 +295,53 @@ describe('drawChart, stacked bars', () => {
         const { canvas } = stub()
         const empty = weeks.map(r => ({ week: r.week }))
         expect(drawChart(canvas, { ...spec(), rows: empty })).toBe(false)
+    })
+})
+
+// The mail draws the supplier chart over three months (his call, 16 December
+// 2026), and the others over the default year.
+describe('the mail range of the supplier chart', () => {
+    const pool = [
+        { id: 'o', key: 'sp_o', label: 'Early Only' },
+        { id: 'n', key: 'sp_n', label: 'Recent' },
+    ]
+    const year = Array.from({ length: 60 }, (_, i) => ({
+        week: week(i), sp_o: i < 40 ? 500 : 0, sp_n: 300 + i, spendTotal: 0, net: 1000 + i,
+    }))
+    const specs = chartSpecs({ suppliers: pool })
+
+    it('has a three month range on the supplier chart and none on the others', () => {
+        expect(specs.suppliers.mailRange).toBe('3m')
+        for (const key of ['sales', 'delivery', 'earnings', 'online', 'corporate']) {
+            expect(specs[key].mailRange).toBeUndefined()
+        }
+    })
+
+    it('draws 13 weeks of suppliers while another chart still draws 52', () => {
+        const s = specs.suppliers
+        const three = chartPlan({ rows: year, series: s.series, stacked: s.stacked, suppliers: pool, range: s.mailRange })
+        expect(three.shown).toHaveLength(13)
+        const e = specs.earnings
+        const other = chartPlan({ rows: year, series: e.series, range: e.mailRange })
+        expect(other.shown).toHaveLength(52)
+    })
+
+    it('ranks the colours over those 13 weeks, so a supplier that bought earlier has no key entry', () => {
+        const s = specs.suppliers
+        const { canvas, ctx } = stub()
+        drawChart(canvas, {
+            rows: year, series: s.series, stacked: s.stacked, bars: true, suppliers: pool,
+            format: s.format, formatAxis: s.formatAxis, range: s.mailRange,
+        })
+        const words = ctx.calls.filter(c => c[0] === 'fillText').map(c => c[1])
+        expect(words).toContain('Recent')
+        expect(words).not.toContain('Early Only')
+
+        const { canvas: c2, ctx: ctx2 } = stub()
+        drawChart(c2, {
+            rows: year, series: s.series, stacked: s.stacked, bars: true, suppliers: pool,
+            format: s.format, formatAxis: s.formatAxis,
+        })
+        expect(ctx2.calls.filter(c => c[0] === 'fillText').map(c => c[1])).toContain('Early Only')
     })
 })
