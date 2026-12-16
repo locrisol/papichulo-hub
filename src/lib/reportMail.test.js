@@ -144,6 +144,15 @@ describe('uploadCharts, the supplier chart', () => {
         expect(urls.suppliers).toMatch(/-suppliers\.png$/)
     })
 
+    it('is drawn over three months, and the other charts over the default', async () => {
+        const { chartToBlob } = await import('@/lib/reportChartImage')
+        chartToBlob.mockClear()
+        await uploadCharts({ reportId: 'r1', rows: [], suppliers: sysco })
+        const calls = chartToBlob.mock.calls.map(c => c[0])
+        expect(calls.find(c => c.suppliers).range).toBe('3m')
+        for (const c of calls.filter(c => !c.suppliers)) expect(c.range).toBeUndefined()
+    })
+
     it('is left out, and the rest are not, in a year with no invoices', async () => {
         const urls = await uploadCharts({ reportId: 'r1', rows: [], suppliers: [] })
         expect(Object.keys(urls)).not.toContain('suppliers')

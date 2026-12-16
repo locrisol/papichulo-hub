@@ -66,6 +66,8 @@ export async function uploadCharts({ reportId, rows, onlinePlatforms, corporateP
                 title: spec.title,
                 target: spec.target,
                 suppliers: spec.suppliers,
+                // Undefined falls back to the default of twelve months.
+                range: spec.mailRange,
             })
         } catch (err) {
             // One chart that would not draw is not a reason to stop a report

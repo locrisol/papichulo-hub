@@ -3018,7 +3018,7 @@ describe('the spent with each supplier picture', () => {
         const mail = reportEmail({ ...base, sections: withPrices, charts: { ...base.charts, suppliers: url } })
         expect(mail.html.split(url).length - 1).toBe(1)
         expect(mail.html.indexOf(url)).toBeGreaterThan(mail.html.indexOf('Prices and suppliers'))
-        expect(mail.html).toContain('Spent with each supplier, week by week.')
+        expect(mail.html).toContain('Spent with each supplier, week by week, over the last three months.')
         expect(mail.html).not.toContain('—')
     })
 

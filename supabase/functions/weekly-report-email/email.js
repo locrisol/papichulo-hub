@@ -2123,7 +2123,7 @@ export function reportEmail({
         // report sent before it has no picture for it, and chart() leaves a
         // missing one out.
         prices_suppliers: s => pricesSection(s, f)
-            + chart(charts.suppliers, 'Spent with each supplier, week by week.'),
+            + chart(charts.suppliers, 'Spent with each supplier, week by week, over the last three months.'),
         online_sales: s => platformSection(s, f, charts, 'online_platform', 'online'),
         // The bucket is called catering in the database. The report calls it
         // corporate, which is what people say out loud.
