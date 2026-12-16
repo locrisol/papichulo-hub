@@ -10,6 +10,7 @@
 // tall they are is the page's business, and the mail's.
 
 import { CHART_TOTAL } from '@/lib/reportChart'
+import { OTHER_SUPPLIER_COLOURS, OTHER_SUPPLIER_GREY, fixedColours } from '@/lib/supplierColours'
 import { brandFor } from '@/lib/platformBrand'
 import { fmtMoney, fmtPct, num } from '@/lib/format'
 import { weekStartOf } from '@/lib/dates'
@@ -39,16 +40,13 @@ export function accountColour(platforms, id) {
     return CORPORATE_COLOURS[Math.max(at, 0) % CORPORATE_COLOURS.length]
 }
 
-// The five biggest suppliers wear these, biggest first. Checked for colour
-// blindness together with the grey below (his, 14 December 2026), so they are
-// not to be reshuffled to suit a brand.
-export const SUPPLIER_COLOURS = ['#1F4E5F', '#BC552B', '#8AA9B4', '#6B6459', '#E3B23C']
+// Every other supplier, and money with no supplier, shares one grey block (the
+// shared grey), so it is plainly "the rest". The tooltip names what is inside it.
+export const OTHER_SUPPLIERS = { key: 'sp_other', label: 'Other', colour: OTHER_SUPPLIER_GREY }
 
-// Everything past the fifth supplier, and money with no supplier on it, shares
-// one block. A neutral that is not one of the five: against them it stays 19 or
-// more apart under deuteranopia, protanopia and normal sight (CIE76), where the
-// first grey tried, #B8B2A7, sat 14 from the blue.
-export const OTHER_SUPPLIERS = { key: 'sp_other', label: 'Other', colour: '#D3CEC4' }
+// Money with no supplier on it. A column of its own in the weeks, folded into
+// Other when the chart is drawn.
+const NO_SUPPLIER = { id: null, key: 'sp_none', label: 'No supplier' }
 
 // What was spent with each supplier, a week at a time.
 //
@@ -59,14 +57,16 @@ export const OTHER_SUPPLIERS = { key: 'sp_other', label: 'Other', colour: '#D3CE
 // report's costs. No money rule is written here, only a split.
 //
 // `spend` is the view's rows with supplier_id, `weeks` the Sundays the chart
-// covers, `names` a Map of supplier id to name. Suppliers are ranked by what
-// they were paid over all of those weeks. Returns the series, biggest first, and
-// a Map from each week to its row: a block per supplier, and `spendTotal`.
+// covers, `names` a Map of supplier id to name. Returns every supplier paid in
+// those weeks, biggest first, with no colour: which of them get one depends on
+// the weeks being shown, so the chart works that out (rankSuppliers). And a Map
+// from each week to its row: a column per supplier, and `spendTotal`.
 export function supplierWeeks({ spend = [], weeks = [], names = new Map() }) {
     const counted = [...FOOD_CATEGORIES, ...PACKAGING_CATEGORIES]
     const inWeeks = new Set(weeks)
     const bySupplier = new Map()
     const cells = []
+    let unnamed = false
 
     for (const r of spend || []) {
         if (!counted.includes(r.category) || !r.cost_date) continue
@@ -75,29 +75,64 @@ export function supplierWeeks({ spend = [], weeks = [], names = new Map() }) {
         const id = r.supplier_id || null
         cells.push({ week, id, amount: num(r.amount) })
         if (id) bySupplier.set(id, (bySupplier.get(id) || 0) + num(r.amount))
+        else unnamed = true
     }
 
     const label = id => names.get(id) || 'Supplier'
-    const ranked = [...bySupplier.entries()]
+    const suppliers = [...bySupplier.entries()]
         .sort((a, b) => b[1] - a[1] || label(a[0]).localeCompare(label(b[0])))
-        .map(([id]) => id)
-        .slice(0, SUPPLIER_COLOURS.length)
-
-    const suppliers = ranked.map((id, i) => ({
-        id, key: `sp_${id}`, label: label(id), colour: SUPPLIER_COLOURS[i],
-    }))
-    const keyOf = id => (ranked.includes(id) ? `sp_${id}` : OTHER_SUPPLIERS.key)
-    if (cells.some(c => keyOf(c.id) === OTHER_SUPPLIERS.key)) suppliers.push({ id: null, ...OTHER_SUPPLIERS })
+        .map(([id]) => ({ id, key: `sp_${id}`, label: label(id) }))
+    if (unnamed) suppliers.push({ ...NO_SUPPLIER })
 
     const rows = new Map(weeks.map(week => [week, {
         ...Object.fromEntries(suppliers.map(s => [s.key, 0])), spendTotal: 0,
     }]))
     for (const c of cells) {
         const row = rows.get(c.week)
-        row[keyOf(c.id)] += c.amount
+        row[c.id ? `sp_${c.id}` : NO_SUPPLIER.key] += c.amount
         row.spendTotal += c.amount
     }
     return { suppliers, rows }
+}
+
+// Colours for the weeks on screen. `rows` are the weeks being drawn and `pool`
+// every supplier from supplierWeeks. Only suppliers with something in those weeks
+// count. Sysco, Deli Meats, Henderson and Conaty are found by name and keep their
+// own colour (if two names match one, the bigger wears it and the other is
+// ordinary). Of the rest, the two that spent most take purple then teal. Anyone
+// else, and money with no supplier, goes into Other: its column is filled in on
+// each row, and `otherParts` lists what is inside it for the tooltip.
+//
+// Returns the series (named suppliers biggest first, which is the bottom of the
+// bar, then Other last and only if there is something in it), the keys to stack,
+// and the rows. The rows are copies.
+export function rankSuppliers(rows, pool = []) {
+    const total = key => rows.reduce((t, r) => t + num(r[key]), 0)
+    // A whole cent, so a bill and its credit netting to a rounding speck do not
+    // earn a colour or a "€0.00" line in the hover.
+    const something = v => Math.round(num(v) * 100) !== 0
+    const paid = key => rows.some(r => something(r[key]))
+    const bigFirst = (a, b) => b.total - a.total || a.s.label.localeCompare(b.s.label)
+
+    const live = pool.filter(s => s.id && paid(s.key)).map(s => ({ s, total: total(s.key) }))
+    const colourOf = fixedColours([...live].sort(bigFirst).map(x => ({ key: x.s.key, name: x.s.label })))
+    live.filter(x => !colourOf.has(x.s.key)).sort(bigFirst)
+        .slice(0, OTHER_SUPPLIER_COLOURS.length)
+        .forEach((x, i) => colourOf.set(x.s.key, OTHER_SUPPLIER_COLOURS[i]))
+
+    const series = live.filter(x => colourOf.has(x.s.key)).sort(bigFirst)
+        .map(x => ({ key: x.s.key, label: x.s.label, colour: colourOf.get(x.s.key) }))
+    const folded = pool.filter(s => !colourOf.has(s.key) && paid(s.key))
+    if (folded.length) series.push({ key: OTHER_SUPPLIERS.key, label: OTHER_SUPPLIERS.label, colour: OTHER_SUPPLIERS.colour })
+
+    const out = rows.map(r => {
+        const parts = folded
+            .map(s => ({ key: s.key, label: s.label, amount: num(r[s.key]) }))
+            .filter(p => something(p.amount))
+            .sort((a, b) => b.amount - a.amount || a.label.localeCompare(b.label))
+        return { ...r, [OTHER_SUPPLIERS.key]: parts.reduce((t, p) => t + p.amount, 0), otherParts: parts }
+    })
+    return { series, stacked: series.map(s => s.key), rows: out }
 }
 
 // A line per platform, plus their total.
@@ -217,19 +252,22 @@ export function chartSpecs({ onlinePlatforms = [], corporatePlatforms = [], deli
     }
 
     // One bar a week, a block per supplier, the biggest at the bottom: the order
-    // supplierWeeks gives them. The share on hover is of the week's whole bill.
+    // rankSuppliers gives them. The share on hover is of the week's whole bill.
     specs.suppliers = {
         title: 'Spent with each supplier',
         caption: 'Hover a week, or tap it on a phone, for the euro and the share each supplier took.',
         mailCaption: 'Spent with each supplier, week by week.',
         bars: true,
         pageHeading: true,
+        // The pool: every supplier paid in the year, with no colour yet. The
+        // chart ranks them over the weeks it is showing (rankSuppliers) and
+        // replaces these two with the coloured ones.
         stacked: suppliers.map(s => s.key),
         shareOf: 'spendTotal',
         format: fmtMoney,
         formatAxis: axis,
         empty: 'No invoices have been entered this year yet, so there is nothing to draw.',
-        series: suppliers.map(s => ({ key: s.key, label: s.label, colour: s.colour })),
+        series: suppliers.map(s => ({ key: s.key, label: s.label })),
         suppliers,
     }
 

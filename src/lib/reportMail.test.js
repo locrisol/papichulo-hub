@@ -136,7 +136,7 @@ describe('uploadCharts, the supplier chart', () => {
         db.upload.mockImplementation(async path => ({ error: null, path }))
     })
 
-    const sysco = [{ id: 's1', key: 'sp_s1', label: 'Sysco', colour: '#1F4E5F' }]
+    const sysco = [{ id: 's1', key: 'sp_s1', label: 'Sysco' }]
 
     it('is uploaded with the others when there are suppliers', async () => {
         const urls = await uploadCharts({ reportId: 'r1', rows: [], suppliers: sysco })

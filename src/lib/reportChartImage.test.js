@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { drawChart, chartPlan, keyLines, MAIL_WIDTH } from '@/lib/reportChartImage'
-import { chartSpecs } from '@/lib/reportCharts'
+import { chartSpecs, OTHER_SUPPLIERS } from '@/lib/reportCharts'
 
 // A canvas that writes down what it was asked to do instead of drawing it.
 //
@@ -184,15 +184,18 @@ describe('drawChart', () => {
 
 describe('drawChart, stacked bars', () => {
     const suppliers = [
-        { key: 'sp_a', label: 'Sysco', colour: '#1F4E5F' },
-        { key: 'sp_b', label: 'Deli Meats', colour: '#BC552B' },
+        { id: 'a', key: 'sp_a', label: 'Sysco' },
+        { id: 'b', key: 'sp_b', label: 'Deli Meats' },
     ]
     const weeks = Array.from({ length: 8 }, (_, i) => ({
         week: week(i), sp_a: 2000 + i * 100, sp_b: i === 3 ? 0 : 900, spendTotal: 0,
     }))
     const spec = () => {
         const s = chartSpecs({ suppliers }).suppliers
-        return { rows: weeks, series: s.series, stacked: s.stacked, bars: s.bars, format: s.format, formatAxis: s.formatAxis, title: s.title }
+        return {
+            rows: weeks, series: s.series, stacked: s.stacked, bars: s.bars, suppliers: s.suppliers,
+            format: s.format, formatAxis: s.formatAxis, title: s.title,
+        }
     }
 
     it('draws a block per supplier per week, in the supplier colours, as fills and not bands', () => {
@@ -235,6 +238,49 @@ describe('drawChart, stacked bars', () => {
         drawChart(canvas, { ...spec(), rows: long })
         const words = ctx.calls.filter(c => c[0] === 'fillText').map(c => c[1])
         expect(words).not.toContain('€2,900')
+    })
+
+    it('colours Sysco and Deli Meats by name, biggest first', () => {
+        const plan = chartPlan(spec())
+        expect(plan.series.map(s => s.colour)).toEqual(['#2060AF', '#D1312B'])
+    })
+
+    // The mail ranks over the weeks it draws: a supplier that only bought early
+    // has a colour over the whole run and none over the last month.
+    it('ranks over the weeks the picture draws', () => {
+        const pool = ['Sysco', 'A', 'B', 'C', 'D', 'E', 'Old', 'New'].map((label, i) => ({ id: `s${i}`, key: `sp_s${i}`, label }))
+        const rowsOf = Array.from({ length: 30 }, (_, i) => {
+            const r = { week: week(i), spendTotal: 0 }
+            pool.forEach((p, n) => { r[p.key] = n === 6 ? (i < 4 ? 20000 : 0) : n === 7 ? (i >= 28 ? 90 : 0) : 1000 - n * 100 })
+            return r
+        })
+        const s = chartSpecs({ suppliers: pool }).suppliers
+        const all = chartPlan({ rows: rowsOf, series: s.series, stacked: s.stacked, suppliers: pool })
+        expect(all.series.map(x => x.label)).toContain('Old')
+        expect(all.series.map(x => x.label)).not.toContain('New')
+        const recent = chartPlan({ rows: rowsOf, series: s.series, stacked: s.stacked, suppliers: pool, range: '1m' })
+        expect(recent.shown).toHaveLength(5)
+        expect(recent.series.map(x => x.label)).not.toContain('Old')
+        // Sysco is blue, A and B are the two biggest others, and the rest, New
+        // among them, are in Other.
+        expect(recent.series[recent.series.length - 1]).toMatchObject({ label: 'Other', colour: OTHER_SUPPLIERS.colour })
+        expect(recent.shown[4].otherParts.map(p => p.label)).toEqual(['C', 'D', 'E', 'New'])
+    })
+
+    it('puts Other in the key when the weeks drawn have one', () => {
+        const pool = Array.from({ length: 8 }, (_, i) => ({ id: `s${i}`, key: `sp_s${i}`, label: `Supplier ${i}` }))
+        const rowsOf = Array.from({ length: 6 }, (_, i) => {
+            const r = { week: week(i), spendTotal: 0 }
+            pool.forEach((p, n) => { r[p.key] = 100 + (8 - n) * 10 })
+            return r
+        })
+        const s = chartSpecs({ suppliers: pool }).suppliers
+        const { canvas, ctx } = stub()
+        drawChart(canvas, { rows: rowsOf, series: s.series, stacked: s.stacked, bars: true, suppliers: pool, format: s.format, formatAxis: s.formatAxis })
+        const words = ctx.calls.filter(c => c[0] === 'fillText').map(c => c[1])
+        expect(words).toContain('Other')
+        expect(words).toContain('Supplier 0')
+        expect(words).not.toContain('Supplier 7')
     })
 
     it('says it drew nothing for a year with no spend', () => {
