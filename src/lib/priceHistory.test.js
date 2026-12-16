@@ -157,6 +157,28 @@ describe('the lines the chart draws', () => {
         expect(series.suppliers.map(s => s.colour)).toEqual(SUPPLIER_COLOURS)
     })
 
+    // Conaty was orange on one product and purple on the next, by who had
+    // invoiced last.
+    it('keeps Sysco, Henderson and Conaty in the same colour whoever invoiced last', () => {
+        const named = [
+            { id: 'a', name: 'Sysco Ireland' }, { id: 'b', name: 'Henderson Foodservice' }, { id: 'c', name: 'Conaty' },
+        ]
+        const colours = lines => Object.fromEntries(
+            seriesFor({ lines, events: [], suppliers: named }).suppliers.map(s => [s.name, s.colour]),
+        )
+        const one = colours([line('2026-12-07', 1, { supplier_id: 'c' }), line('2026-12-06', 1, { supplier_id: 'a' }), line('2026-12-05', 1, { supplier_id: 'b' })])
+        const two = colours([line('2026-12-07', 1, { supplier_id: 'a' }), line('2026-12-06', 1, { supplier_id: 'b' }), line('2026-12-05', 1, { supplier_id: 'c' })])
+        expect(one).toEqual(two)
+        expect(new Set(Object.values(one)).size).toBe(3)
+        // Two drawn, one of them a supplier with no colour of its own: it takes a free one.
+        const other = seriesFor({
+            lines: [line('2026-12-07', 1, { supplier_id: 'c' }), line('2026-12-06', 1, { supplier_id: 's2' })],
+            events: [], suppliers: [...named, { id: 's2', name: 'Another Supplier' }],
+        }).suppliers
+        expect(other.find(s => s.id === 'c').colour).toBe(one.Conaty)
+        expect(other.find(s => s.id === 's2').colour).not.toBe(one.Conaty)
+    })
+
     // Three is what the colours can carry without two of them looking the same
     // to somebody who is colour blind.
     it('draws three, the three that invoiced most recently', () => {

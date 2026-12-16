@@ -304,3 +304,30 @@ describe('what a price line is about', () => {
             .toEqual({ listed: true, costed: false })
     })
 })
+
+// Henderson's tins: 16.25 a tin, six to a case, a case at 97.51. Accepting the
+// case price settles the tin line at 97.50 too, which is the same price.
+describe('accepting a price for a tin line', () => {
+    const HENDERSON = { id: 's3', name: 'Henderson Group', category: 'food' }
+    const PRICE = {
+        id: 'pj', product_id: 'pj1', supplier_id: 's3', restaurant_id: 'r2', supplier_code: '000098',
+        purchase_type: 'case', units_per_case: 6, price_per_case: 97, price_per_unit: 16.1667, is_preferred: true,
+    }
+    const product = { id: 'pj1', name: 'Jalapenos', unit: 'Units', recommends: 'any' }
+    const mk = (id, over) => ({
+        line: { code: '000098', description: 'SKD JALAPENOS IN ADOBO', pack_size: '6 X 2.8KG', price_per_case: 97.51, ...over },
+        supplierId: 's3', supplier: HENDERSON, product, price: PRICE, wantedUnits: 6,
+        stored: { id, invoice_id: 'i1', invoices: INVOICE },
+    })
+
+    it('settles the tin line along with the case line', async () => {
+        const rows = [mk('c1'), mk('t1', { price_per_case: 97.5, items: 6 })]
+        const writer = reviewWriter({
+            restaurantId: 'r2', userId: 'u9', rows,
+            data: { prices: [PRICE], codes: [], products: [product], suppliers: [HENDERSON] },
+        })
+        expect(await writer.accept(rows[0])).toBeNull()
+        const settled = wrote('invoice_lines', 'update').find(w => w.payload.decision === 'accepted')
+        expect(settled.q.in.mock.calls[0][1].sort()).toEqual(['c1', 't1'])
+    })
+})

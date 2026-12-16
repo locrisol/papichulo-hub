@@ -4,7 +4,7 @@ import { supabase, everyRow } from '@/lib/supabase'
 import { fmtMoney } from '@/lib/format'
 import { shortDate } from '@/lib/dates'
 import { friendlyError } from '@/lib/errors'
-import { stillMissing } from '@/lib/supplierDocuments'
+import { stillMissing, listReaderFor } from '@/lib/supplierDocuments'
 import { card, cardHeader, badge, hintClass, rowButton } from '@/lib/controlStyles'
 import ErrorBanner from '@/components/ui/ErrorBanner'
 
@@ -74,8 +74,13 @@ export default function StillMissing({ restaurantId, refresh = 0, pasteLink = fa
         return () => { alive = false }
     }, [restaurantId, refresh, again])
 
-    const missing = useMemo(() => (data ? stillMissing(data.recorded, data.held) : []), [data])
-    const cleared = useMemo(() => (data ? stillMissing(data.recorded, data.held, { cleared: true }) : []), [data])
+    // A list whose typed totals can come a day late is matched that way.
+    const dayOff = useMemo(() => {
+        const late = new Set((data?.suppliers || []).filter(s => listReaderFor(s)?.typedDayLate).map(s => s.id))
+        return id => late.has(id)
+    }, [data])
+    const missing = useMemo(() => (data ? stillMissing(data.recorded, data.held, { dayOff }) : []), [data, dayOff])
+    const cleared = useMemo(() => (data ? stillMissing(data.recorded, data.held, { cleared: true, dayOff }) : []), [data, dayOff])
 
     async function mark(rows, when, key) {
         setBusy(key)

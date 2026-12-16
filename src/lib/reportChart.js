@@ -246,6 +246,45 @@ export function scaleFor(rows, { stacked = [], lines = [], zero = true, reach = 
     return roundScale(low, peak, { zero })
 }
 
+// Stacked bars, one a week. A bar chart has no line to join the weeks, so each
+// week gets a slot across the plot and a bar in the middle of it, rather than a
+// point on the edge. Shared by the page and the mail picture, so the two put
+// the same bar in the same place.
+const BAR_FILL = 0.72
+const BAR_MAX = 44
+
+export function barSlot(i, count, iw, left = 0) {
+    const slot = iw / Math.max(1, count)
+    const width = Math.min(BAR_MAX, Math.max(2, slot * BAR_FILL))
+    return { centre: left + slot * (i + 0.5), width, slot }
+}
+
+// Which week's slot a pointer is over, 0 to count - 1.
+export function barAt(mx, count, iw, left = 0) {
+    return Math.max(0, Math.min(count - 1, Math.floor(((mx - left) / iw) * count)))
+}
+
+// The highest the stack reaches above nought and the lowest below it, for the
+// scale. A credit bigger than a supplier's invoices makes a week's block
+// negative: it is drawn under the floor rather than hidden, and the axis has to
+// reach it.
+export function barReach(rows, keys) {
+    let up = 0
+    let down = 0
+    for (const row of rows) {
+        let pos = 0
+        let neg = 0
+        for (const k of keys) {
+            const v = num(row[k])
+            if (v > 0) pos += v
+            else neg += v
+        }
+        up = Math.max(up, pos)
+        down = Math.min(down, neg)
+    }
+    return [up, down]
+}
+
 // One line broken into the runs of weeks that actually have a figure.
 //
 // Returns a list of point runs. A single week sitting on its own between two

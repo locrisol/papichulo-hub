@@ -78,6 +78,15 @@ export default function DocumentCard({ file, busy, onForget, onLinkAccount, onFi
                 </Notice>
             )}
 
+            {where?.what === 'wrong_supplier' && (
+                <Notice tone="urgent" className="mb-3">
+                    <strong className="font-bold">This is another supplier's document.</strong>{' '}
+                    Account {doc?.accountNo} is linked to {where.supplierName}, but this document is
+                    in another supplier's format, so importing it there would put its prices against
+                    the wrong supplier.
+                </Notice>
+            )}
+
             {place?.what === 'already_here' && (
                 <p className="text-xs text-muted mb-3">
                     This document is already in the Hub. Nothing to do.
@@ -146,7 +155,9 @@ export default function DocumentCard({ file, busy, onForget, onLinkAccount, onFi
             {state === 'on_hand' && (
                 <Notice tone="warn" className="mb-3">
                     <strong className="font-bold">
-                        This credits invoice {file.onHand.invoiceNumber}, which was typed in by hand
+                        {file.onHand.invoiceNumber
+                            ? `This credits invoice ${file.onHand.invoiceNumber}, which was typed in by hand`
+                            : 'The Hub could not tell which invoice this credit is for, and one was typed in by hand'}
                         {file.onHand.typed?.invoice_date ? ` on ${fullDate(file.onHand.typed.invoice_date)}` : ''}.
                     </strong>{' '}
                     {file.onHand.waitingOn

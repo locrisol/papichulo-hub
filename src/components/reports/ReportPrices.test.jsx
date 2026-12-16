@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 import ReportPrices, { Spark } from './ReportPrices'
 import { priceWeek } from '@/lib/invoiceReport'
 
@@ -390,5 +390,181 @@ describe('not what we should be buying', () => {
     it('offers nothing to press on it', () => {
         draw({ section: offSection })
         expect(screen.queryByRole('button', { name: 'Same thing, we usually buy both' })).toBeNull()
+    })
+})
+
+// Another supplier (14 December 2026): the week of 6 December at Point Campus,
+// Coca Cola cans at Sysco Ireland, the usual supplier, and four cases at
+// Conaty, three Conaty deliveries in a row.
+describe('another supplier', () => {
+    const COKE = { id: 'coke', name: 'Coca Cola cans', unit: 'Units', recommends: 'any' }
+    const from = (supplier, name, over) => {
+        const l = line(over.code, COKE, over.date, over.perCase, 24, { priceId: over.priceId, pack: '24X330 ML' })
+        return {
+            ...l, id: `${over.code}-${over.date}`, cases: over.cases || 1, line_total: over.perCase * (over.cases || 1),
+            invoices: { ...l.invoices, id: `i-${over.number}`, invoice_number: over.number, supplier_id: supplier, suppliers: { name } },
+            invoice_id: `i-${over.number}`,
+        }
+    }
+    const sysco = date => from('s1', 'Sysco Ireland', { code: '483149', date, perCase: 17.61, priceId: 'coke-s', number: 'S1' })
+    const conaty = (date, number, cases = 1) => from('s3', 'Conaty', { code: '02003383', date, perCase: 15.14, priceId: 'coke-c', number, cases })
+    const base = {
+        weekStart: '2026-12-06',
+        weekEnd: '2026-12-12',
+        prices: [
+            { id: 'coke-s', product_id: 'coke', supplier_id: 's1', supplier_code: '483149', price_per_case: 17.61, units_per_case: 24, price_per_unit: 0.7338, is_preferred: true },
+            { id: 'coke-c', product_id: 'coke', supplier_id: 's3', supplier_code: '02003383', price_per_case: 15.14, units_per_case: 24, price_per_unit: 0.6308, is_preferred: false },
+        ],
+        codes: [
+            { id: 'k1', supplier_id: 's1', supplier_code: '483149', price_id: 'coke-s', ignored: false },
+            { id: 'k2', supplier_id: 's3', supplier_code: '02003383', price_id: 'coke-c', ignored: false, last_description: 'COCA COLA CANS 330ML X 24 DRS' },
+        ],
+        suppliers: [{ id: 's1', name: 'Sysco Ireland' }, { id: 's3', name: 'Conaty' }],
+        threshold: 5,
+        today: '2026-12-13',
+    }
+    const once = priceWeek({ ...base, lines: [sysco('2026-11-20'), conaty('2026-12-07', 'T25605', 4)] })
+    const row = once.elsewhere[0]
+
+    it('draws the card under Same product, new price, built the same way', () => {
+        draw({ section: once })
+        const headings = screen.getAllByRole('heading', { level: 3 }).map(h => h.textContent)
+        expect(headings.indexOf('Same product, another supplier')).toBe(headings.indexOf('Same product, new price') + 1)
+        const card = screen.getByRole('heading', { name: 'Same product, another supplier' }).closest('div.rounded-lg')
+        expect(card).toHaveTextContent('Against the last delivery from the usual supplier')
+        expect(card).toHaveTextContent('Coca Cola cans')
+        expect(card).toHaveTextContent('From Conaty, usually Sysco Ireland')
+        expect(card).toHaveTextContent('code 02003383 \u00b7 7 Dec, T25605')
+        expect(card).toHaveTextContent('Sysco Ireland €0.73 to Conaty €0.63 each')
+        expect(card).toHaveTextContent('-14.0%')
+        expect(card).toHaveTextContent('-€9.88')
+        expect(card).toHaveTextContent('4 cases, €2.47 less each')
+        expect(card.querySelector('svg')).not.toBeNull()
+    })
+
+    // His decision: four figures, as today.
+    it('keeps the four figures and adds no tile', () => {
+        draw({ section: once })
+        expect(screen.queryByText('Another supplier')).toBeNull()
+        expect(document.querySelectorAll('.lg\\:grid-cols-4 > div')).toHaveLength(4)
+    })
+
+    it('has a row in the week in short, a chip a product, with its money', () => {
+        draw({ section: once })
+        const label = screen.getByText('Cheaper, another supplier')
+        const short = label.closest('div.grid')
+        expect(short).toHaveTextContent('Coca Cola cans -14%')
+        expect(short).toHaveTextContent('-€9.88')
+        expect(short).toHaveTextContent('against the usual supplier')
+    })
+
+    it('says only Another supplier when some are dearer', () => {
+        const mixed = { ...once, elsewhere: [row, { ...row, key: 'x', name: 'Paprika', change: 12.9, up: true, effect: 2.45 }], totals: { ...once.totals, elsewhereUp: 1, elsewhereDown: 1, elsewhere: -7.43 } }
+        draw({ section: mixed })
+        expect(screen.getByText('Another supplier')).toBeInTheDocument()
+        expect(screen.getByText(/Paprika/, { selector: 'span' })).toHaveTextContent('Paprika +13%')
+    })
+
+    it('says why one cannot be compared and gives no money', () => {
+        const cannot = { ...once, elsewhere: [{ ...row, cannot: true, why: 'pack', change: null, effect: 0, split: '' }], totals: { ...once.totals, elsewhere: 0, elsewhereDown: 0 } }
+        draw({ section: cannot })
+        const card = screen.getByRole('heading', { name: 'Same product, another supplier' }).closest('div.rounded-lg')
+        expect(card).toHaveTextContent('Cannot be compared. The invoice does not say how many are in a case, so there is no price for one.')
+        expect(card).toHaveTextContent('Cannot compare')
+    })
+
+    it('lists it in the ledger of every line', () => {
+        draw({ section: once })
+        const table = screen.getByText('Every line this week').closest('details')
+        expect(table).toHaveTextContent('Same product, another supplier')
+        expect(table).toHaveTextContent('from Conaty, code 02003383, 7 Dec T25605')
+    })
+
+    // A report sent before has no such section: nothing is drawn for it.
+    it('draws nothing for a report frozen before it', () => {
+        const old = { ...once, usualShop: { ...once.usualShop, groups: once.usualShop.groups.map(g => ({ ...g, elsewhere: null })) } }
+        delete old.elsewhere
+        draw({ section: old })
+        expect(screen.queryByRole('heading', { name: 'Same product, another supplier' })).toBeNull()
+        expect(screen.queryByText('Cheaper, another supplier')).toBeNull()
+        expect(screen.queryByText('From buying at another supplier:')).toBeNull()
+        // And a week with nothing bought elsewhere draws no empty card either.
+        cleanup()
+        draw({ section: { ...once, elsewhere: [] } })
+        expect(screen.queryByRole('heading', { name: 'Same product, another supplier' })).toBeNull()
+    })
+
+    describe('making it the usual one', () => {
+        const three = priceWeek({
+            ...base,
+            lines: [sysco('2026-11-20'), conaty('2026-11-27', 'T1'), conaty('2026-12-02', 'T2'), conaty('2026-12-07', 'T3')],
+        })
+
+        it('names both suppliers, both prices and what a week is worth', () => {
+            draw({ section: three })
+            const words = screen.getByText(/The last three deliveries were from Conaty/).closest('p')
+            expect(words).toHaveTextContent(
+                'Coca Cola cans. The last three deliveries were from Conaty (Coca Cola Cans, code 02003383), '
+                + 'not Sysco Ireland, where recipes cost it from. Conaty charges €0.63 each and Sysco Ireland €0.73, about €',
+            )
+            expect(words).toHaveTextContent(/a week less at what we usually buy\. Is it the usual one now\?/)
+            expect(screen.getByRole('button', { name: 'Make it the usual one' })).toBeInTheDocument()
+        })
+
+        it('keeps the old words for another version from the same supplier', () => {
+            const same = { ...three, suggestions: three.suggestions.map(s => ({ ...s, usualSupplier: s.supplier })) }
+            draw({ section: same })
+            expect(screen.getByText(/Is it the usual one now\? The Hub has it at/)).toBeInTheDocument()
+        })
+    })
+
+    it('sets "from Conaty" beside what Not what we should be buying came to', () => {
+        const wraps = {
+            ...once,
+            offList: [{
+                productId: 'tor', name: 'Santa Maria 12\'\' wraps', unit: 'each', money: 56, change: -12.5, extra: -8, costed: 0.32, borrowed: false,
+                from: 'Conaty', quiet: false, dishes: [],
+                bought: [{ name: 'AMBIENT 12\'\' SANTA MARIA TORTILLA WRAP X 100', supplier: 'Conaty', code: '00104112', cases: 2, loose: 0, per: 0.28, fallback: null }],
+                recommended: [{ name: 'Santa Maria 12\'\' tortilla wraps', supplier: 'Sysco Ireland', code: '4400121' }],
+            }],
+            totals: { ...once.totals, offList: -8, offListCount: 1 },
+        }
+        draw({ section: wraps })
+        expect(screen.getByText('€56.00 this week, from Conaty, -12.5% a unit against the list')).toBeInTheDocument()
+    })
+
+    it('puts the saving after a move in Our usual shop, under the most of it line', () => {
+        const shop = {
+            weeks: 12, compare: 8, since: '2026-10-11',
+            groups: [{
+                group: 'food', label: 'Food', now: 3253.1, was: 3284.5, money: -31.4, change: -1, products: 148,
+                series: [['2026-10-11', 3284.5], ['2026-12-06', 3253.1]], movers: [{ name: 'Coca Cola cans', money: -8.9 }],
+                elsewhere: { money: -19.11, names: ['Coca Cola cans', 'Coca Cola Zero cans'], words: '€19.11 a week less (Coca Cola cans, Coca Cola Zero cans)' },
+            }],
+        }
+        draw({ section: { ...once, usualShop: shop } })
+        const card = screen.getByRole('heading', { name: 'Our usual shop' }).closest('div.rounded-lg')
+        expect(card).toHaveTextContent('From buying at another supplier: €19.11 a week less (Coca Cola cans, Coca Cola Zero cans)')
+        const [most, away] = [...card.querySelectorAll('p')].filter(p => /Most of it|From buying/.test(p.textContent))
+        expect(most.compareDocumentPosition(away) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    })
+})
+
+describe('the shop line about another supplier sits under the most of it line', () => {
+    it('is drawn after it, each paragraph found by its words', () => {
+        const shop = {
+            weeks: 12, compare: 8, since: '2026-10-11',
+            groups: [{
+                group: 'food', label: 'Food', now: 3253.1, was: 3284.5, money: -31.4, change: -1, products: 148,
+                series: [['2026-10-11', 3284.5], ['2026-12-06', 3253.1]], movers: [{ name: 'Coca Cola cans', money: -8.9 }],
+                elsewhere: { money: -19.11, names: ['Coca Cola cans'], words: '€19.11 a week less (Coca Cola cans)' },
+            }],
+        }
+        draw({ section: { ...section, usualShop: shop } })
+        const card = screen.getByRole('heading', { name: 'Our usual shop' }).closest('div.rounded-lg')
+        const ps = [...card.querySelectorAll('p')]
+        const most = ps.find(p => p.textContent.startsWith('Most of it'))
+        const away = ps.find(p => p.textContent.startsWith('From buying at another supplier'))
+        expect(most.compareDocumentPosition(away) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     })
 })

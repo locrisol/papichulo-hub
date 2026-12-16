@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { shortDate } from '@/lib/dates'
 import {
     RANGES, DEFAULT_RANGE, inRange, fromFirstFigure, scaleFor, aside, segments, isMissing,
-    labelIndices, chartHeight,
+    labelIndices, chartHeight, barSlot, barAt, barReach,
 } from '@/lib/reportChart'
 import { segmentTrack, segmentButton } from '@/lib/controlStyles'
 import { num } from '@/lib/format'
@@ -53,7 +53,7 @@ const MIN_W = 300
 // `target` is a dashed line across the chart, { value, label }: the 30% a
 // platform is meant to keep under, on the delivery chart.
 export default function WeekChart({
-    rows, series, stacked = [], shareOf, format, formatAxis, zero = true, empty, target = null,
+    rows, series, stacked = [], bars = false, shareOf, format, formatAxis, zero = true, empty, target = null,
 }) {
     const [range, setRange] = useState(DEFAULT_RANGE)
     const [at, setAt] = useState(null)
@@ -90,10 +90,13 @@ export default function WeekChart({
         stacked,
         lines: lines.map(s => s.key),
         zero,
-        reach: target ? [target.value] : [],
+        reach: [...(target ? [target.value] : []), ...(bars ? barReach(shown, stacked) : [])],
     })
 
-    const x = i => (shown.length === 1 ? PAD.left + iw / 2 : PAD.left + (i / (shown.length - 1)) * iw)
+    // Bars sit in a slot each; lines run from edge to edge.
+    const x = i => (bars
+        ? barSlot(i, shown.length, iw, PAD.left).centre
+        : shown.length === 1 ? PAD.left + iw / 2 : PAD.left + (i / (shown.length - 1)) * iw)
     const y = v => PAD.top + ih - ((v - min) / (max - min || 1)) * ih
 
 
@@ -110,7 +113,7 @@ export default function WeekChart({
     // across the year.
     const bands = []
     let floor = shown.map(() => 0)
-    for (const key of stacked) {
+    for (const key of bars ? [] : stacked) {
         const spec = series.find(s => s.key === key)
         if (!spec) continue
         const tops = shown.map((r, i) => floor[i] + num(r[key]))
@@ -124,12 +127,39 @@ export default function WeekChart({
     const fits = Math.max(2, Math.floor(iw / 62))
     const labelled = new Set(labelIndices(shown.length, fits))
 
+    // Stacked bars, bottom up. A block that is a credit bigger than the
+    // supplier's invoices goes under the floor instead of off the top.
+    const blocks = []
+    if (bars) {
+        const w = barSlot(0, shown.length, iw).width
+        shown.forEach((r, i) => {
+            let up = 0
+            let down = 0
+            for (const key of stacked) {
+                const spec = series.find(sp => sp.key === key)
+                const v = num(r[key])
+                if (!spec || v === 0) continue
+                const from = v > 0 ? up : down
+                const to = from + v
+                if (v > 0) up = to
+                else down = to
+                blocks.push({
+                    key: `${i}-${key}`, colour: spec.colour,
+                    x: x(i) - w / 2, w,
+                    y: Math.min(y(from), y(to)), h: Math.abs(y(from) - y(to)),
+                })
+            }
+        })
+    }
+
     function pointerWeek(event) {
         const svg = event.currentTarget.querySelector('svg')
         if (!svg) return
         const rect = svg.getBoundingClientRect()
         const mx = event.clientX - rect.left
-        const i = Math.round(((mx - PAD.left) / iw) * (shown.length - 1))
+        const i = bars
+            ? barAt(mx, shown.length, iw, PAD.left)
+            : Math.round(((mx - PAD.left) / iw) * (shown.length - 1))
         setAt(Math.max(0, Math.min(shown.length - 1, i)))
     }
 
@@ -142,7 +172,9 @@ export default function WeekChart({
                     {series.map(s => (
                         <span key={s.key} className="inline-flex items-center gap-1.5">
                             <span
-                                className={`rounded-full flex-shrink-0 ${s.heavy ? 'w-5 h-[3.5px]' : 'w-4 h-[2px]'}`}
+                                className={bars
+                                    ? 'rounded-sm flex-shrink-0 w-3 h-3'
+                                    : `rounded-full flex-shrink-0 ${s.heavy ? 'w-5 h-[3.5px]' : 'w-4 h-[2px]'}`}
                                 style={{ background: s.colour }}
                                 aria-hidden="true"
                             />
@@ -228,6 +260,13 @@ export default function WeekChart({
                         </g>
                     ))}
 
+                    {blocks.map(b => (
+                        <rect
+                            key={b.key} x={b.x} y={b.y} width={b.w} height={b.h}
+                            fill={b.colour} stroke="#fff" strokeWidth="1"
+                        />
+                    ))}
+
                     {lines.map(s => {
                         const runs = segments(shown, s.key)
                         const last = runs[runs.length - 1]
@@ -278,7 +317,14 @@ export default function WeekChart({
                         )
                     ))}
 
-                    {at != null && (
+                    {at != null && bars && (
+                        <rect
+                            x={x(at) - barSlot(at, shown.length, iw).slot / 2} y={PAD.top}
+                            width={barSlot(at, shown.length, iw).slot} height={ih}
+                            fill="#182F24" opacity="0.06"
+                        />
+                    )}
+                    {at != null && !bars && (
                         <line
                             x1={x(at)} y1={PAD.top} x2={x(at)} y2={PAD.top + ih}
                             stroke="#182F24" strokeWidth="1" strokeDasharray="3 3" opacity="0.45"
@@ -297,7 +343,11 @@ export default function WeekChart({
                         <p className="font-bold border-b border-white/20 pb-1 mb-1">
                             Week of {shortDate(hovered.week)}
                         </p>
-                        {series.map(s => (
+                        {(bars
+                            // Top of the bar first, as it reads on the chart, and
+                            // only the suppliers that had something that week.
+                            ? [...series].reverse().filter(s => num(hovered[s.key]) !== 0)
+                            : series).map(s => (
                             <p key={s.key} className="flex items-center justify-between gap-4">
                                 <span className="inline-flex items-center gap-1.5">
                                     <span
@@ -323,6 +373,12 @@ export default function WeekChart({
                                 </span>
                             </p>
                         ))}
+                        {bars && shareOf && (
+                            <p className="flex items-center justify-between gap-4 border-t border-white/20 mt-1 pt-1">
+                                <span>All suppliers</span>
+                                <span className="font-bold tabular-nums">{format(num(hovered[shareOf]))}</span>
+                            </p>
+                        )}
                     </div>
                 )}
             </div>

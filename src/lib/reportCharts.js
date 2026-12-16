@@ -1,4 +1,4 @@
-// What the report's five charts are made of.
+// What the report's six charts are made of.
 //
 // Here rather than in the page because two things draw them now: the screen,
 // where they are SVG and can be hovered, and the mail, where they are pictures
@@ -12,6 +12,8 @@
 import { CHART_TOTAL } from '@/lib/reportChart'
 import { brandFor } from '@/lib/platformBrand'
 import { fmtMoney, fmtPct, num } from '@/lib/format'
+import { weekStartOf } from '@/lib/dates'
+import { FOOD as FOOD_CATEGORIES, PACKAGING as PACKAGING_CATEGORIES } from '@/lib/invoiceCategories'
 
 // The axis wants €14,750 rather than €14,750.00. Four gridlines each carrying
 // two zeroes nobody reads is width taken off the chart itself.
@@ -35,6 +37,67 @@ const CORPORATE_COLOURS = ['#1F4E5F', '#BC552B', '#2A8F52', '#8AA9B4', '#96600A'
 export function accountColour(platforms, id) {
     const at = (platforms || []).findIndex(p => p.id === id)
     return CORPORATE_COLOURS[Math.max(at, 0) % CORPORATE_COLOURS.length]
+}
+
+// The five biggest suppliers wear these, biggest first. Checked for colour
+// blindness together with the grey below (his, 14 December 2026), so they are
+// not to be reshuffled to suit a brand.
+export const SUPPLIER_COLOURS = ['#1F4E5F', '#BC552B', '#8AA9B4', '#6B6459', '#E3B23C']
+
+// Everything past the fifth supplier, and money with no supplier on it, shares
+// one block. A neutral that is not one of the five: against them it stays 19 or
+// more apart under deuteranopia, protanopia and normal sight (CIE76), where the
+// first grey tried, #B8B2A7, sat 14 from the blue.
+export const OTHER_SUPPLIERS = { key: 'sp_other', label: 'Other', colour: '#D3CEC4' }
+
+// What was spent with each supplier, a week at a time.
+//
+// **Out of the same rows the week's costs are added from**, the cost view's, so
+// the blocks are the week's food plus packaging plus cleaning by construction:
+// payable including VAT and deposit, less credits, open claims taken off. Only
+// those three categories, so 'other' stays out exactly as it stays out of the
+// report's costs. No money rule is written here, only a split.
+//
+// `spend` is the view's rows with supplier_id, `weeks` the Sundays the chart
+// covers, `names` a Map of supplier id to name. Suppliers are ranked by what
+// they were paid over all of those weeks. Returns the series, biggest first, and
+// a Map from each week to its row: a block per supplier, and `spendTotal`.
+export function supplierWeeks({ spend = [], weeks = [], names = new Map() }) {
+    const counted = [...FOOD_CATEGORIES, ...PACKAGING_CATEGORIES]
+    const inWeeks = new Set(weeks)
+    const bySupplier = new Map()
+    const cells = []
+
+    for (const r of spend || []) {
+        if (!counted.includes(r.category) || !r.cost_date) continue
+        const week = weekStartOf(r.cost_date)
+        if (!inWeeks.has(week)) continue
+        const id = r.supplier_id || null
+        cells.push({ week, id, amount: num(r.amount) })
+        if (id) bySupplier.set(id, (bySupplier.get(id) || 0) + num(r.amount))
+    }
+
+    const label = id => names.get(id) || 'Supplier'
+    const ranked = [...bySupplier.entries()]
+        .sort((a, b) => b[1] - a[1] || label(a[0]).localeCompare(label(b[0])))
+        .map(([id]) => id)
+        .slice(0, SUPPLIER_COLOURS.length)
+
+    const suppliers = ranked.map((id, i) => ({
+        id, key: `sp_${id}`, label: label(id), colour: SUPPLIER_COLOURS[i],
+    }))
+    const keyOf = id => (ranked.includes(id) ? `sp_${id}` : OTHER_SUPPLIERS.key)
+    if (cells.some(c => keyOf(c.id) === OTHER_SUPPLIERS.key)) suppliers.push({ id: null, ...OTHER_SUPPLIERS })
+
+    const rows = new Map(weeks.map(week => [week, {
+        ...Object.fromEntries(suppliers.map(s => [s.key, 0])), spendTotal: 0,
+    }]))
+    for (const c of cells) {
+        const row = rows.get(c.week)
+        row[keyOf(c.id)] += c.amount
+        row.spendTotal += c.amount
+    }
+    return { suppliers, rows }
 }
 
 // A line per platform, plus their total.
@@ -65,7 +128,7 @@ export function deliveryRates(row, platforms = []) {
     return out
 }
 
-export function chartSpecs({ onlinePlatforms = [], corporatePlatforms = [], deliveryTarget = null } = {}) {
+export function chartSpecs({ onlinePlatforms = [], corporatePlatforms = [], deliveryTarget = null, suppliers = [] } = {}) {
     const specs = {}
 
     specs.sales = {
@@ -153,9 +216,26 @@ export function chartSpecs({ onlinePlatforms = [], corporatePlatforms = [], deli
         platforms: corporatePlatforms,
     }
 
+    // One bar a week, a block per supplier, the biggest at the bottom: the order
+    // supplierWeeks gives them. The share on hover is of the week's whole bill.
+    specs.suppliers = {
+        title: 'Spent with each supplier',
+        caption: 'Hover a week, or tap it on a phone, for the euro and the share each supplier took.',
+        mailCaption: 'Spent with each supplier, week by week.',
+        bars: true,
+        pageHeading: true,
+        stacked: suppliers.map(s => s.key),
+        shareOf: 'spendTotal',
+        format: fmtMoney,
+        formatAxis: axis,
+        empty: 'No invoices have been entered this year yet, so there is nothing to draw.',
+        series: suppliers.map(s => ({ key: s.key, label: s.label, colour: s.colour })),
+        suppliers,
+    }
+
     return specs
 }
 
 // The order the charts appear in the mail, which is the order they appear on
 // the report.
-export const MAIL_CHART_ORDER = ['sales', 'delivery', 'earnings', 'online', 'corporate']
+export const MAIL_CHART_ORDER = ['sales', 'delivery', 'earnings', 'suppliers', 'online', 'corporate']

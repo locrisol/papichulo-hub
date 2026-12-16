@@ -697,3 +697,103 @@ describe('a document dated a day with invoices typed in', () => {
         expect(screen.queryByText(/typed in for that day/)).toBeNull()
     })
 })
+
+// A file for an account nobody had claimed was read, and linking the account
+// threw every card away and asked for the files again.
+describe('linking an account', () => {
+    it('reads the files already chosen again, and does not ask for them', async () => {
+        tables.supplier_accounts = []
+        DOCS['a.pdf'] = doc('45000001', '2026-09-28', [RICE], { format: 'sysco' })
+        renderImport()
+        await choose('a.pdf')
+        await userEvent.click(await screen.findByRole('button', { name: 'It is ours' }))
+        // The supplier whose name goes with the format is already picked.
+        expect(screen.getByLabelText('Supplier')).toHaveValue('s1')
+        await userEvent.click(screen.getByRole('button', { name: 'Link it' }))
+        expect(await within(cardOf('a.pdf')).findByText('Ready to import')).toBeInTheDocument()
+        expect(screen.getByText('That account is linked now.')).toBeInTheDocument()
+        expect(tables.supplier_accounts).toHaveLength(1)
+    })
+
+    it('warns when the supplier picked does not go with the document\'s format', async () => {
+        tables.supplier_accounts = []
+        tables.suppliers.push({ id: 's2', name: 'Another Supplier', category: 'food', is_active: true })
+        DOCS['a.pdf'] = doc('45000001', '2026-09-28', [RICE], { format: 'sysco' })
+        renderImport()
+        await choose('a.pdf')
+        await userEvent.click(await screen.findByRole('button', { name: 'It is ours' }))
+        expect(screen.queryByText(/may be the wrong supplier/)).toBeNull()
+        await userEvent.selectOptions(screen.getByLabelText('Supplier'), 's2')
+        expect(screen.getByText(/may be the wrong supplier/)).toBeInTheDocument()
+    })
+
+    it('refuses a document in a format the account\'s supplier does not read', async () => {
+        tables.suppliers.push({ id: 's2', name: 'Another Supplier', category: 'food', is_active: true })
+        tables.supplier_accounts = [{ id: 'a2', supplier_id: 's2', restaurant_id: 'r1', account_no: ACCOUNT }]
+        DOCS['a.pdf'] = doc('45000001', '2026-09-28', [RICE], { format: 'sysco' })
+        renderImport()
+        await choose('a.pdf')
+        expect(await within(cardOf('a.pdf')).findByText('Cannot be read')).toBeInTheDocument()
+    })
+
+    it('refuses a document in one supplier\'s format on an account linked to another', async () => {
+        // The account is Sysco's, and the paper is in another format.
+        DOCS['a.pdf'] = doc('45000001', '2026-09-28', [RICE], { format: 'conaty' })
+        renderImport()
+        await choose('a.pdf')
+        expect(await within(cardOf('a.pdf')).findByText('Cannot be read')).toBeInTheDocument()
+        expect(screen.getByText('This is another supplier\'s document.')).toBeInTheDocument()
+    })
+})
+
+// Conaty's credit names the order and not the invoice, so it is for the one
+// invoice of that order that carries what it credits.
+describe('a credit that names only its order', () => {
+    const CREDIT = () => doc('T1083', '2026-09-29', [{ ...RICE, value: -14.5, cases: -1 }], { kind: 'credit', order: 'WEB-1' })
+    const LISTED_CREDIT = { id: 'sd9', restaurant_id: 'r1', supplier_id: 's1', document_id: 'T1083', order_reference: null, document_type: 'credit', document_date: '2026-09-29', value: -14.5 }
+
+    it('is paired with the invoice of that order in the same batch, and says so on the list', async () => {
+        tables.supplier_documents.push({ ...LISTED_CREDIT })
+        DOCS['a.pdf'] = doc('T26661', '2026-09-28', [RICE], { order: 'WEB-1' })
+        DOCS['b.pdf'] = doc('T26662', '2026-09-28', [BEANS], { order: 'WEB-1' })
+        DOCS['c.pdf'] = CREDIT()
+        renderImport()
+        await choose('a.pdf', 'b.pdf', 'c.pdf')
+        await importThem()
+        await screen.findByText(/3 documents imported/)
+        const invoice = tables.invoices.find(i => i.invoice_number === 'T26661')
+        const credit = tables.invoices.find(i => i.invoice_number === 'T1083')
+        expect(credit.credit_of_invoice_id).toBe(invoice.id)
+        expect(tables.supplier_documents[0].order_reference).toBe('T26661')
+    })
+
+    it('is paired with a held invoice of that order, found through the pasted list', async () => {
+        tables.invoices.push({
+            id: 'held', restaurant_id: 'r1', supplier_id: 's1', invoice_number: 'T26661',
+            invoice_date: '2026-09-28', document_type: 'invoice', total_amount: 14.5,
+        })
+        tables.invoice_lines.push({ id: 'hl1', invoice_id: 'held', supplier_code: '777001', line_total: 14.5 })
+        tables.supplier_documents.push(
+            { ...LISTED_CREDIT },
+            { id: 'sd8', restaurant_id: 'r1', supplier_id: 's1', document_id: 'T26661', order_reference: 'WEB-1', document_type: 'invoice', document_date: '2026-09-28', value: 14.5 },
+        )
+        DOCS['c.pdf'] = CREDIT()
+        renderImport()
+        await choose('c.pdf')
+        await importThem()
+        await screen.findByText(/1 document imported/)
+        const credit = tables.invoices.find(i => i.invoice_number === 'T1083')
+        expect(credit.credit_of_invoice_id).toBe('held')
+    })
+
+    it('does not write over a reference the list already has', async () => {
+        tables.supplier_documents.push({ ...LISTED_CREDIT, order_reference: 'WEB-1' })
+        DOCS['a.pdf'] = doc('T26661', '2026-09-28', [RICE], { order: 'WEB-1' })
+        DOCS['c.pdf'] = CREDIT()
+        renderImport()
+        await choose('a.pdf', 'c.pdf')
+        await importThem()
+        await screen.findByText(/2 documents imported/)
+        expect(tables.supplier_documents[0].order_reference).toBe('WEB-1')
+    })
+})

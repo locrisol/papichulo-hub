@@ -593,3 +593,40 @@ describe('a monthly report', () => {
         expect(patch.figures.fourWeeks).toBeUndefined()
     })
 })
+
+// 019 added supplier_id to the cost view. A database it has not been run on
+// answers 42703 to a select naming it, and that used to stop every report.
+describe('the report on a database without 019', () => {
+    const column = { code: '42703', message: 'column invoice_cost_by_category.supplier_id does not exist' }
+
+    function without019(selects) {
+        answer()
+        const was = db.from.getMockImplementation()
+        db.from.mockImplementation(table => {
+            if (table !== 'invoice_cost_by_category') return was(table)
+            const chain = makeQuery({ data: [], error: null })
+            chain.select = vi.fn(columns => {
+                selects.push(columns)
+                return /supplier_id/.test(columns) ? makeQuery({ data: null, error: column }) : chain
+            })
+            return chain
+        })
+    }
+
+    it('reads the costs again as before, and still shows the report', async () => {
+        const selects = []
+        without019(selects)
+        renderReport()
+        expect(await screen.findByText('accounts@example.ie')).toBeInTheDocument()
+        expect(screen.queryByText(/does not exist/)).toBeNull()
+        expect(selects.some(c => /supplier_id/.test(c))).toBe(true)
+        expect(selects.some(c => !/supplier_id/.test(c))).toBe(true)
+        expect(screen.queryByText('Spent with each supplier')).toBeNull()
+    })
+
+    it('stops on any other error from that read, as before', async () => {
+        answer({ failing: ['invoice_cost_by_category'] })
+        renderReport()
+        expect(await screen.findByText('Could not read invoice_cost_by_category')).toBeInTheDocument()
+    })
+})

@@ -130,6 +130,27 @@ describe('uploadCharts', () => {
     })
 })
 
+describe('uploadCharts, the supplier chart', () => {
+    beforeEach(() => {
+        db.upload.mockReset()
+        db.upload.mockImplementation(async path => ({ error: null, path }))
+    })
+
+    const sysco = [{ id: 's1', key: 'sp_s1', label: 'Sysco', colour: '#1F4E5F' }]
+
+    it('is uploaded with the others when there are suppliers', async () => {
+        const urls = await uploadCharts({ reportId: 'r1', rows: [], suppliers: sysco })
+        expect(Object.keys(urls)).toContain('suppliers')
+        expect(urls.suppliers).toMatch(/-suppliers\.png$/)
+    })
+
+    it('is left out, and the rest are not, in a year with no invoices', async () => {
+        const urls = await uploadCharts({ reportId: 'r1', rows: [], suppliers: [] })
+        expect(Object.keys(urls)).not.toContain('suppliers')
+        expect(Object.keys(urls)).toContain('sales')
+    })
+})
+
 describe('sendReport', () => {
     beforeEach(() => db.invoke.mockReset())
 

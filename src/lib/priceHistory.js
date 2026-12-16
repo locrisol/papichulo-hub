@@ -39,6 +39,12 @@ export const PRODUCT_LINE = '#2C6FCF'
 export const SUPPLIER_COLOURS = ['#C2410C', '#5B21B6', '#78716C']
 export const MOST_SUPPLIERS = SUPPLIER_COLOURS.length
 
+// **A supplier keeps its colour on every product.** Handed out by who invoiced
+// last, Conaty was orange on one product and purple on the next. The three
+// suppliers read line by line have a colour each, whichever are drawn; any
+// other takes a colour still free, in the order it invoiced.
+const NAMED_COLOURS = [[/\bsysco\b/i, 0], [/\bhenderson\b/i, 1], [/\bconaty\b/i, 2]]
+
 // Nothing shorter than a month: a price that moves twice a year has nothing to
 // show over a fortnight. Nothing longer than a year, for the same reason the
 // report stops there.
@@ -149,8 +155,11 @@ export function seriesFor({ lines, events, suppliers, costToday = null, today = 
         .map(([id, list]) => ({ id, name: named(id), points: list, last: list[list.length - 1]?.date || '' }))
         .sort((a, b) => b.last.localeCompare(a.last))
 
-    const drawn = ranked.slice(0, MOST_SUPPLIERS).map((one, i) => ({
-        ...one, colour: SUPPLIER_COLOURS[i], heavy: false,
+    const top = ranked.slice(0, MOST_SUPPLIERS)
+    const fixed = top.map(one => NAMED_COLOURS.find(([word]) => word.test(one.name))?.[1] ?? null)
+    const free = SUPPLIER_COLOURS.map((_, i) => i).filter(i => !fixed.includes(i))
+    const drawn = top.map((one, i) => ({
+        ...one, colour: SUPPLIER_COLOURS[fixed[i] ?? free.shift()], heavy: false,
     }))
 
     return {

@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import Modal from '@/components/ui/Modal'
+import Notice from '@/components/ui/Notice'
+import { formatOf } from '@/lib/invoiceImport'
 import { modalFooter, secondaryButton, primaryButton, labelClass, fieldClass, hintClass } from '@/lib/controlStyles'
 
 // An account number the Hub has never seen, asked once and then never again.
@@ -9,9 +11,16 @@ import { modalFooter, secondaryButton, primaryButton, labelClass, fieldClass, hi
 // whose costs it belongs in is the account number printed at the top of it.
 // Guessing would be silent, wrong in two weeks at once, and nearly impossible
 // to find afterwards, so an unclaimed number stops the import and asks.
-export default function LinkAccountModal({ accountNo, restaurantName, suppliers, onClose, onLink }) {
-    const [supplierId, setSupplierId] = useState('')
+// `suggested` is the supplier whose name goes with the format of the document,
+// so the likely answer is already chosen. It is still a question.
+export default function LinkAccountModal({ accountNo, restaurantName, suppliers, suggested = '', format = null, onClose, onLink }) {
+    const [supplierId, setSupplierId] = useState(suggested || '')
     const [busy, setBusy] = useState(false)
+
+    // A supplier whose name does not go with the document's format is most
+    // likely a slip, and the answer is kept for every document after it.
+    const chosen = (suppliers || []).find(s => s.id === supplierId)
+    const mismatch = !!(format && chosen && formatOf(chosen) !== format)
 
     async function go() {
         setBusy(true)
@@ -44,6 +53,12 @@ export default function LinkAccountModal({ accountNo, restaurantName, suppliers,
                         <option key={s.id} value={s.id}>{s.name}</option>
                     ))}
                 </select>
+                {mismatch && (
+                    <Notice tone="warn" className="mt-2">
+                        This document is not in {chosen.name}'s format, so this may be the wrong
+                        supplier. Linking the account sends every document with this number there.
+                    </Notice>
+                )}
                 <p className={hintClass}>
                     The account goes against {restaurantName || 'the restaurant you are in'}, which
                     is where its invoices will land.

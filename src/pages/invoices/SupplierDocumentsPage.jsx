@@ -7,7 +7,7 @@ import { shortDate, fullDate, todayISO, addDays } from '@/lib/dates'
 import { orderByUse, USE_WINDOW_DAYS } from '@/lib/supplierOrder'
 import { friendlyError } from '@/lib/errors'
 import {
-    LIST_READERS, listReaderFor, portalSummary, compareDocuments, pairCredits, creditDelays,
+    LIST_READERS, listReaderFor, listReaderForText, portalSummary, compareDocuments, pairCredits, creditDelays,
 } from '@/lib/supplierDocuments'
 import {
     card, cardEdge, cardHeader, primaryButton, secondaryButton, labelClass,
@@ -43,6 +43,7 @@ export default function SupplierDocumentsPage() {
     const [supplierId, setSupplierId] = useState('')
     const [paste, setPaste] = useState('')
     const [held, setHeld] = useState([])
+    const [accounts, setAccounts] = useState([])
     const [error, setError] = useState('')
     const [said, setSaid] = useState('')
     const [saving, setSaving] = useState(false)
@@ -57,21 +58,25 @@ export default function SupplierDocumentsPage() {
             // Every invoice held, a page at a time, since there are more than
             // one read hands back. One missing would show a document the Hub
             // has as not downloaded.
-            const [sup, inv] = await Promise.all([
+            const [sup, inv, acc] = await Promise.all([
                 supabase.from('suppliers').select('id, name').eq('is_active', true),
                 everyRow(() => supabase.from('invoices')
-                    .select('id, invoice_number, invoice_date, total_amount, supplier_id, document_type')
+                    .select('id, invoice_number, invoice_date, total_amount, supplier_id, document_type, credit_of_invoice_id')
                     .eq('restaurant_id', restaurantId)
                     .order('id')),
+                // The account a supplier prints on its documents, which a list
+                // with no account column (Conaty's) takes from here.
+                supabase.from('supplier_accounts').select('supplier_id, account_no').eq('restaurant_id', restaurantId),
             ])
             if (!alive) return
-            if (sup.error || inv.error) { setError(friendlyError(sup.error || inv.error)); return }
+            if (sup.error || inv.error || acc.error) { setError(friendlyError(sup.error || inv.error || acc.error)); return }
             // The order the Invoices page offers them in, most used first, so
             // the supplier this page is nearly always about is at the top.
             const recent = addDays(todayISO(), -USE_WINDOW_DAYS)
             const ordered = orderByUse(sup.data || [], (inv.data || []).filter(i => i.invoice_date >= recent))
             setSuppliers(ordered)
             setHeld(inv.data || [])
+            setAccounts(acc.data || [])
 
             // With one supplier whose list can be read there is nothing to
             // choose, so it is chosen already.
@@ -86,16 +91,37 @@ export default function SupplierDocumentsPage() {
     // Read as you type, because the one thing worth knowing before anything is
     // saved is whether the paste came out whole. Before a supplier is picked it
     // is read the only way there is so far.
-    const reader = listReaderFor(suppliers.find(s => s.id === supplierId)) || LIST_READERS[0]
-    const read = useMemo(() => reader.read(paste), [reader, paste])
+    //
+    // The paste says whose list it is by its own headings, so the supplier is
+    // picked from it when none is picked, and a different one picked is warned
+    // about and nothing is recorded until they agree.
+    const picked = suppliers.find(s => s.id === supplierId)
+    const detected = useMemo(() => listReaderForText(paste), [paste])
+    const detectedSupplier = detected ? suppliers.find(s => listReaderFor(s) === detected) : null
+    const reader = detected || listReaderFor(picked) || LIST_READERS[0]
+    const mismatch = Boolean(detected && picked && listReaderFor(picked) !== detected)
+    const accountNo = accounts.find(a => a.supplier_id === (detectedSupplier || picked)?.id)?.account_no
+    const read = useMemo(() => reader.read(paste, { accountNo }), [reader, paste, accountNo])
+    // Nothing picked yet: the paste's own headings pick the supplier.
+    function changePaste(value) {
+        setPaste(value)
+        if (supplierId) return
+        const found = listReaderForText(value)
+        const match = found && suppliers.find(s => listReaderFor(s) === found)
+        if (match) setSupplierId(match.id)
+    }
     const readableNames = suppliers.filter(s => listReaderFor(s)).map(s => s.name)
     const summary = useMemo(() => portalSummary(read.rows), [read.rows])
     const mine = useMemo(
         () => held.filter(h => h.supplier_id === supplierId),
         [held, supplierId],
     )
-    const against = useMemo(() => compareDocuments(read.rows, mine), [read.rows, mine])
-    const pairs = useMemo(() => pairCredits(read.rows), [read.rows])
+    const against = useMemo(() => compareDocuments(read.rows, mine, { dayOff: reader.typedDayLate }), [read.rows, mine, reader])
+    // Only a list that names the invoice a credit is for can pair them.
+    const pairs = useMemo(
+        () => (reader.creditNames ? pairCredits(read.rows) : { pairs: [], loose: [] }),
+        [reader, read.rows],
+    )
     const delays = useMemo(() => creditDelays(pairs.pairs), [pairs.pairs])
 
     const slowest = delays.length ? Math.max(...delays.map(d => d.days)) : null
@@ -111,30 +137,51 @@ export default function SupplierDocumentsPage() {
         setError('')
         setSaid('')
 
-        const rows = read.rows.map(row => ({
-            restaurant_id: restaurantId,
-            supplier_id: supplierId,
-            document_id: row.document_id,
-            order_reference: row.order_reference,
-            document_date: row.document_date,
-            document_type: row.document_type,
-            value: row.value,
-            // The Hub's own row for this document: imported, or typed in by
-            // hand at the same total. A pairing with a difference in it is left
-            // unlinked, because it is a question rather than an answer.
-            invoice_id: linkedTo(against.status.get(row.document_id)),
-        }))
+        // A credit this Hub already holds knows its invoice, which the list may
+        // not say (Henderson's and Conaty's do not): that number goes on its row.
+        const numberOf = new Map(mine.map(h => [h.id, h.invoice_number]))
+        const heldCredit = new Map(mine.filter(h => h.document_type === 'credit' && h.invoice_number)
+            .map(h => [String(h.invoice_number), h]))
 
+        const rows = read.rows.map(row => {
+            const base = {
+                restaurant_id: restaurantId,
+                supplier_id: supplierId,
+                document_id: row.document_id,
+                document_date: row.document_date,
+                document_type: row.document_type,
+                value: row.value,
+                // The Hub's own row for this document: imported, or typed in by
+                // hand at the same total. A pairing with a difference in it is left
+                // unlinked, because it is a question rather than an answer.
+                invoice_id: linkedTo(against.status.get(row.document_id)),
+            }
+            if (reader.sendsReference.includes(row.document_type)) {
+                return { ...base, order_reference: row.order_reference }
+            }
+            const credited = row.document_type === 'credit'
+                ? numberOf.get(heldCredit.get(String(row.document_id))?.credit_of_invoice_id)
+                : null
+            return credited ? { ...base, order_reference: String(credited) } : base
+        })
+
+        // A multi row upsert sets a key one row lacks to null, which would wipe
+        // the reference the import filled in. So rows with the key and rows
+        // without it go separately.
+        const withKey = rows.filter(r => 'order_reference' in r)
+        const withoutKey = rows.filter(r => !('order_reference' in r))
+        const onConflict = 'supplier_id,restaurant_id,document_id'
         // Pasting an overlapping month again is normal and must not fail, so
         // the document number is what decides and the newest paste wins.
-        const { error: e1 } = await supabase.from('supplier_documents')
-            .upsert(rows, { onConflict: 'supplier_id,restaurant_id,document_id' })
+        let e1 = null
+        if (withKey.length) e1 = (await supabase.from('supplier_documents').upsert(withKey, { onConflict })).error
+        if (!e1 && withoutKey.length) e1 = (await supabase.from('supplier_documents').upsert(withoutKey, { onConflict })).error
 
         setSaving(false)
         if (e1) { recorded.current = ''; setError(friendlyError(e1)); return }
         setSaid(`${rows.length} ${rows.length === 1 ? 'document' : 'documents'} recorded.`)
         setRefresh(n => n + 1)
-    }, [supplierId, read.rows, paste, restaurantId, against.status])
+    }, [supplierId, read.rows, paste, restaurantId, against.status, reader, mine])
 
     // Recorded by itself once the paste settles (his, 15 October): there was a
     // Record the list button, and the list is only what the Hub checks itself
@@ -144,7 +191,7 @@ export default function SupplierDocumentsPage() {
     // Not when the paste carries more than one account number: that is two
     // shops copied together or a page that was not the list, and once recorded
     // it shows in Still to download. That one still takes a press.
-    const settled = Boolean(supplierId) && read.rows.length > 0 && summary.accounts.length <= 1
+    const settled = Boolean(supplierId) && !mismatch && read.rows.length > 0 && summary.accounts.length <= 1
     useEffect(() => {
         if (!settled) return undefined
         const timer = setTimeout(() => {
@@ -185,7 +232,9 @@ export default function SupplierDocumentsPage() {
                             {readableNames.length > 0 && (
                                 <p className={hintClass}>
                                     Only {readableNames.length === 1 ? 'the list' : 'the lists'} from{' '}
-                                    {readableNames.join(' and ')} can be read so far.
+                                    {readableNames.length > 1
+                                        ? `${readableNames.slice(0, -1).join(', ')} and ${readableNames[readableNames.length - 1]}`
+                                        : readableNames[0]} can be read so far.
                                 </p>
                             )}
                         </div>
@@ -200,9 +249,9 @@ export default function SupplierDocumentsPage() {
                                 id="documents-paste"
                                 rows={8}
                                 value={paste}
-                                onChange={e => setPaste(e.target.value)}
+                                onChange={e => changePaste(e.target.value)}
                                 className={`${fieldClass} font-mono resize-y overflow-y-auto`}
-                                placeholder={'2017891\t45448455\t\t2026-08-23\tInvoice\t€163.03\tView'}
+                                placeholder={reader.example}
                             />
                             <p className={hintClass}>
                                 Column headings can be included. Pasting the same list again is safe.
@@ -211,6 +260,18 @@ export default function SupplierDocumentsPage() {
                     </div>
                 </div>
             </div>
+
+            {mismatch && (
+                <Notice tone="warn" className="mb-6">
+                    <strong className="font-bold">This looks like a {detected.name} list.</strong>{' '}
+                    {picked.name} is picked above, so nothing is recorded. Pick{' '}
+                    {detectedSupplier ? detectedSupplier.name : detected.name} to record it.
+                </Notice>
+            )}
+
+            {read.notice && paste.trim() && (
+                <Notice tone="warn" className="mb-6">{read.notice}</Notice>
+            )}
 
             {read.rows.length > 0 && (
                 <>
@@ -246,6 +307,13 @@ export default function SupplierDocumentsPage() {
                         </div>
                     )}
 
+                    {read.skipped?.length > 0 && (
+                        <p className="text-xs text-muted mb-6">
+                            Left out because they are 0.00 and have nothing to download:{' '}
+                            <span className="font-mono">{read.skipped.map(k => k.documentId).join(', ')}</span>.
+                        </p>
+                    )}
+
                     {summary.accounts.length > 1 && (
                         <Notice tone="warn" className="mb-6">
                             <strong className="font-bold">
@@ -259,7 +327,7 @@ export default function SupplierDocumentsPage() {
                     {/* Every credit over the month this was designed against came
                         the same day or the next, which is what makes uploading a
                         week at a time work at all. */}
-                    {delays.length > 0 && (
+                    {reader.creditNames && delays.length > 0 && (
                         <p className="text-xs text-muted mb-6">
                             {pairs.pairs.length} of the {summary.credits} credits point at an invoice
                             in this paste, the slowest {slowest} {slowest === 1 ? 'day' : 'days'}{' '}
@@ -289,7 +357,7 @@ export default function SupplierDocumentsPage() {
                                     </div>
                                     <p className="text-xs text-muted mt-1">
                                         {shortDate(row.document_date)}
-                                        {row.order_reference && <> &#183; against <span className="font-mono">{row.order_reference}</span></>}
+                                        {reader.creditNames && row.order_reference && <> &#183; against <span className="font-mono">{row.order_reference}</span></>}
                                     </p>
                                     <div className="mt-2">
                                         <Held where={where} />
@@ -305,7 +373,9 @@ export default function SupplierDocumentsPage() {
                                 <tr className={tableHeadRow}>
                                     <th className={`${tableHeadCell} text-left px-4 py-2`}>Document</th>
                                     <th className={`${tableHeadCell} text-left px-4 py-2`}>Date</th>
-                                    <th className={`${tableHeadCell} text-left px-4 py-2`}>Against</th>
+                                    {reader.creditNames && (
+                                        <th className={`${tableHeadCell} text-left px-4 py-2`}>Against</th>
+                                    )}
                                     <th className={`${tableHeadCell} text-right px-4 py-2`}>Value</th>
                                     <th className={`${tableHeadCell} text-left px-4 py-2`}>Held</th>
                                 </tr>
@@ -321,9 +391,11 @@ export default function SupplierDocumentsPage() {
                                             <td className="px-4 py-2 text-sm text-gray-700 whitespace-nowrap">
                                                 {shortDate(row.document_date)}
                                             </td>
-                                            <td className="px-4 py-2 text-xs font-mono text-muted">
-                                                {row.order_reference || ''}
-                                            </td>
+                                            {reader.creditNames && (
+                                                <td className="px-4 py-2 text-xs font-mono text-muted">
+                                                    {row.order_reference || ''}
+                                                </td>
+                                            )}
                                             <td className="px-4 py-2 text-sm text-right tabular-nums text-gray-900">
                                                 {fmtMoney(row.value)}
                                             </td>
@@ -367,7 +439,7 @@ export default function SupplierDocumentsPage() {
                         {summary.accounts.length > 1 && (
                             <button
                                 type="button"
-                                disabled={!supplierId || saving}
+                                disabled={!supplierId || saving || mismatch}
                                 onClick={save}
                                 className={primaryButton('md', 'good')}
                             >
