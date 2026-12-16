@@ -37,13 +37,13 @@ export default function usePriceWeek({ restaurantId, weekStart, threshold, enabl
         async function load() {
             const [
                 lines, credits, prices, codes, claims, documents, versions, requests, events,
-                costPrices, menu,
+                costPrices, menu, suppliers,
             ] = await Promise.all([
                 everyRow(() => supabase.from('invoice_lines')
                     .select('id, invoice_id, supplier_code, product_id, price_id, raw_description, pack_size, '
                         + 'units_per_case, price_per_case, unit_price, cases, units, line_no, line_total, decision, category, '
                         + 'products(id, name, unit, category, section, piece_weight, recommends), '
-                        + 'invoices!inner(id, invoice_number, invoice_date, supplier_id, document_type, total_amount, restaurant_id)')
+                        + 'invoices!inner(id, invoice_number, invoice_date, supplier_id, document_type, total_amount, restaurant_id, suppliers(name))')
                     .eq('invoices.restaurant_id', restaurantId)
                     .gte('invoices.invoice_date', from)
                     .lte('invoices.invoice_date', weekEnd)
@@ -105,12 +105,15 @@ export default function usePriceWeek({ restaurantId, weekStart, threshold, enabl
                 // restaurant's limit. See offTheList.
                 readCostPrices(restaurantId),
                 readMenuCosting(),
+                // Who each supplier is, for the words about buying from
+                // another one.
+                supabase.from('suppliers').select('id, name'),
             ])
 
             if (!alive) return
             const failed = [
                 lines, credits, prices, codes, claims, documents, versions, requests, events,
-                costPrices, menu,
+                costPrices, menu, suppliers,
             ].map(r => r.error).find(Boolean)
             if (failed) { setError(friendlyError(failed)); return }
 
@@ -148,6 +151,7 @@ export default function usePriceWeek({ restaurantId, weekStart, threshold, enabl
                 events: events.data || [],
                 costPrices: costPrices.data || [],
                 menu: menu.data,
+                suppliers: suppliers.data || [],
                 threshold: threshold ?? DEFAULT_RECIPE_GAP,
                 today: todayISO(),
             }))

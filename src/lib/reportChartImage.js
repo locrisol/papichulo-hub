@@ -19,9 +19,9 @@
 
 import { shortDate } from '@/lib/dates'
 import {
-    inRange, fromFirstFigure, scaleFor, segments, isMissing, labelIndices, DEFAULT_RANGE,
+    inRange, fromFirstFigure, scaleFor, segments, isMissing, labelIndices, DEFAULT_RANGE, barSlot, barReach,
 } from '@/lib/reportChart'
-import { num } from '@/lib/format'
+import { num, fmtMoney } from '@/lib/format'
 
 // The width the mail's own tables are built to, so a chart is exactly as wide
 // as the figures above it rather than being scaled down to fit and going soft.
@@ -93,17 +93,17 @@ export function keyLines(series, width) {
     return rows
 }
 
-function drawKey(c, rows, top) {
+function drawKey(c, rows, top, bars = false) {
     c.textAlign = 'left'
     c.font = FONT(11)
     rows.forEach((row, n) => {
         let at = 0
         const y = top + 12 + n * 18
         for (const s of row) {
-            const h = s.heavy ? 3.5 : 2
-            const bar = s.heavy ? 20 : 16
+            const h = bars ? 10 : s.heavy ? 3.5 : 2
+            const bar = bars ? 10 : s.heavy ? 20 : 16
             c.fillStyle = s.colour
-            c.fillRect(at, y - h / 2 - 1, bar, h)
+            c.fillRect(at, bars ? y - 8 : y - h / 2 - 1, bar, h)
 
             c.fillStyle = MUTED
             c.fillText(s.label, at + bar + 6, y + 3)
@@ -119,7 +119,7 @@ function drawKey(c, rows, top) {
 // The canvas is sized in here rather than by the caller, because the caller has
 // no business knowing about SCALE and would get it wrong once.
 export function drawChart(canvas, {
-    rows, series, stacked = [], format, formatAxis, zero = true,
+    rows, series, stacked = [], bars = false, format, formatAxis, zero = true,
     width = MAIL_WIDTH, height = HEIGHT, range = DEFAULT_RANGE, title, target = null,
 }) {
     const { shown, anything } = chartPlan({ rows, series, range })
@@ -150,7 +150,7 @@ export function drawChart(canvas, {
         top = titleH
     }
 
-    top += drawKey(c, rowsOfKey, top)
+    top += drawKey(c, rowsOfKey, top, bars)
 
     const iw = width - PAD.left - PAD.right
     const ih = height - PAD.top - PAD.bottom
@@ -160,10 +160,12 @@ export function drawChart(canvas, {
         stacked,
         lines: series.filter(s => !stacked.includes(s.key)).map(s => s.key),
         zero,
-        reach: target ? [target.value] : [],
+        reach: [...(target ? [target.value] : []), ...(bars ? barReach(shown, stacked) : [])],
     })
 
-    const x = i => (shown.length === 1 ? PAD.left + iw / 2 : PAD.left + (i / (shown.length - 1)) * iw)
+    const x = i => (bars
+        ? barSlot(i, shown.length, iw, PAD.left).centre
+        : shown.length === 1 ? PAD.left + iw / 2 : PAD.left + (i / (shown.length - 1)) * iw)
     const y = v => base + ih - ((v - min) / (max - min || 1)) * ih
 
     // ---- gridlines, and the money down the side ----
@@ -199,9 +201,43 @@ export function drawChart(canvas, {
         c.fillText(target.label, width - PAD.right, ty - 5)
     }
 
+    // ---- stacked bars, bottom up, the week's total over each when it fits ----
+    //
+    // A mail cannot hover, so the euro for the week is written over the bar
+    // wherever the bars are wide enough to carry it, and left off where they
+    // are not rather than printed on top of each other.
+    if (bars) {
+        const w = barSlot(0, shown.length, iw).width
+        const roomy = barSlot(0, shown.length, iw).slot >= 46
+        shown.forEach((r, i) => {
+            let up = 0
+            let down = 0
+            for (const key of stacked) {
+                const spec = series.find(sp => sp.key === key)
+                const v = num(r[key])
+                if (!spec || v === 0) continue
+                const from = v > 0 ? up : down
+                const to = from + v
+                if (v > 0) up = to
+                else down = to
+                c.fillStyle = spec.colour
+                c.fillRect(x(i) - w / 2, Math.min(y(from), y(to)), w, Math.abs(y(from) - y(to)))
+                // A paper seam along the top of the block, as the page has.
+                c.fillStyle = PAPER
+                c.fillRect(x(i) - w / 2, Math.min(y(from), y(to)), w, 1)
+            }
+            if (roomy && up > 0) {
+                c.font = FONT(9.5, '700')
+                c.fillStyle = '#282828'
+                c.textAlign = 'center'
+                c.fillText(fmtMoney(up + down).replace(/\.00$/, ''), x(i), y(up) - 5)
+            }
+        })
+    }
+
     // ---- the stacked bands, bottom up ----
     let floor = shown.map(() => 0)
-    for (const key of stacked) {
+    for (const key of bars ? [] : stacked) {
         const spec = series.find(s => s.key === key)
         if (!spec) continue
         const tops = shown.map((r, i) => floor[i] + num(r[key]))

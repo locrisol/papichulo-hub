@@ -799,7 +799,7 @@ export function shareOut(total, weights) {
 // The VAT printed for each code, shared over the lines with that code in
 // proportion to their value. A credit note prints it without a minus sign, the
 // same as its deposit, under taxable goods that have one.
-function shareVat(lines, codes) {
+export function shareVat(lines, codes) {
     for (const line of lines) line.vat = 0
     for (const entry of codes) {
         const mine = lines.filter(l => l.vat_code === entry.code)

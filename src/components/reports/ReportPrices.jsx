@@ -2,7 +2,7 @@ import { Fragment, useState } from 'react'
 import { fmtMoney, namesList } from '@/lib/format'
 import { shortDate, dayLabel } from '@/lib/dates'
 import { CLAIM_KINDS } from '@/lib/invoiceClaims'
-import { backByReason, decisionsFrom } from '@/lib/invoiceReport'
+import { backByReason, decisionsFrom, weeklyWords, fromAnotherSupplier } from '@/lib/invoiceReport'
 import { canJoinCodes, canBuyBoth } from '@/lib/priceEvents'
 import SupplierBadge from '@/components/ui/SupplierBadge'
 import {
@@ -144,6 +144,7 @@ export default function ReportPrices({
             <NotChecked rows={section.notChecked} total={t.notChecked} />
 
             <Moves moves={section.moves} doubtful={section.doubtful || []} />
+            <Elsewhere rows={section.elsewhere || []} />
             {!section.offList && <Switches switches={section.switches} />}
             {section.recipesOff
                 ? <RecipesOff recipes={section.recipesOff} cannot={section.recipes.filter(r => r.state === 'cannot')} checkedOn={section.checkedOn} threshold={section.threshold} />
@@ -221,7 +222,18 @@ function Decision({ item, busy, onCostFrom, onMakeUsual, onRenumber, onGiveReaso
             </button>
         )
     } else if (item.kind === 'usual') {
-        words = (
+        // Another supplier names both and what it would be worth a week, where
+        // the one that was bought names neither (14 December 2026).
+        const across = fromAnotherSupplier(item) && !(item.renumbered && canJoinCodes(item))
+        const weekly = weeklyWords(item)
+        words = across ? (
+            <>
+                <b>{item.name}.</b> The last three deliveries were from {item.supplier} ({item.bought}, code {item.code}),
+                not {item.usualSupplier}, where recipes cost it from. {item.supplier} charges {fmtMoney(item.per)} {item.unit} and{' '}
+                {item.usualFrom === 'recipes' ? `recipes cost it at ${fmtMoney(item.usualPer)}` : `${item.usualSupplier} ${fmtMoney(item.usualPer)}`}
+                {weekly ? `, ${weekly}` : ''}. Is it the usual one now?
+            </>
+        ) : (
             <>
                 <b>{item.name}.</b> The last three deliveries were {item.bought} (code {item.code}), not the
                 one recipes cost from. {item.renumbered && canJoinCodes(item)
@@ -360,6 +372,8 @@ function WeekInShort({ section }) {
     const t = section.totals || {}
     const moves = section.moves || []
     const doubtful = section.doubtful || []
+    // Absent on a report frozen before 14 December 2026.
+    const elsewhere = section.elsewhere || []
     const switches = section.switches || []
     const recipes = section.recipes || []
     const reasons = section.reasons || []
@@ -371,6 +385,12 @@ function WeekInShort({ section }) {
     const movesLabel = !moves.length ? 'Same code'
         : t.movesUp && t.movesDown ? 'New price, same code'
             : t.movesUp ? 'Dearer, same code' : 'Cheaper, same code'
+
+    const away = elsewhere.filter(x => !x.cannot)
+    // Mixed, it only says another supplier; all one way, which way.
+    const awayKind = t.elsewhereUp && t.elsewhereDown ? 'grey' : t.elsewhereUp ? 'up' : 'down'
+    const awayLabel = t.elsewhereUp && t.elsewhereDown ? 'Another supplier'
+        : t.elsewhereUp ? 'Dearer, another supplier' : 'Cheaper, another supplier'
 
     const compared = [...switches].filter(x => !x.cannot)
     const offList = section.offList ? section.offList.filter(x => !x.quiet) : null
@@ -393,6 +413,20 @@ function WeekInShort({ section }) {
                 {moves.length > CHIPS && <More count={moves.length - CHIPS} />}
                 {doubtful.map(m => <Chip key={m.key} name={m.name} note="check the invoice" tone="warn" />)}
             </ShortRow>
+
+            {elsewhere.length > 0 && (
+                <ShortRow
+                    kind={away.length ? awayKind : 'grey'}
+                    label={away.length ? awayLabel : 'Another supplier'}
+                    money={away.length ? signed(t.elsewhere) : null}
+                    under="against the usual supplier"
+                >
+                    {elsewhere.slice(0, CHIPS).map(x => (x.cannot
+                        ? <Chip key={x.key} name={x.name} note="can't compare" tone="grey" />
+                        : <Chip key={x.key} name={x.name} change={x.change} />))}
+                    {elsewhere.length > CHIPS && <More count={elsewhere.length - CHIPS} />}
+                </ShortRow>
+            )}
 
             {offList ? (
                 <ShortRow
@@ -586,6 +620,7 @@ function UsualShop({ shop, read }) {
                             ))}
                         </p>
                     )}
+                    {g.elsewhere && <ShopElsewhere words={g.elsewhere.words} />}
                 </Row>
             ))}
             {shop.groups.length > 0 && names.length > 0 && (
@@ -595,6 +630,20 @@ function UsualShop({ shop, read }) {
                 </p>
             )}
         </Card>
+    )
+}
+
+// The part of a group's move that came from buying at another supplier, kept
+// for the 8 weeks the shop compares over. The words are worked out with the
+// figures, "€19.11 a week less (Coca Cola cans, Coca Cola Zero cans)", and the
+// mail says the same.
+function ShopElsewhere({ words }) {
+    const at = words.indexOf(' (')
+    return (
+        <p className="sm:col-span-3 text-xs text-muted">
+            <b className="text-gray-900">From buying at another supplier:</b>{' '}
+            {at === -1 ? words : <><span className="whitespace-nowrap">{words.slice(0, at)}</span>{words.slice(at)}</>}
+        </p>
     )
 }
 
@@ -685,6 +734,48 @@ function Moves({ moves, doubtful }) {
                         More likely a pack read wrong on one of the two than a real price. Check the invoice.
                     </p>
                 </div>
+            ))}
+        </Card>
+    )
+}
+
+// What was bought from a supplier other than the usual one's, per unit against
+// the usual supplier's last delivery, built the way Same product, new price is.
+// Only when there is something in it, and never on a report sent before it
+// (14 December 2026). Nothing here moves the usual one: that is a decision.
+function Elsewhere({ rows }) {
+    if (!rows.length) return null
+    return (
+        <Card
+            title="Same product, another supplier"
+            sub="Against the last delivery from the usual supplier"
+            empty=""
+            count={rows.length}
+        >
+            {rows.map(r => (
+                <Row key={r.key}>
+                    <div className="min-w-0">
+                        <p className="text-sm font-semibold text-gray-900">{r.name}</p>
+                        <p className="text-xs text-muted">From {r.supplier}, usually {r.usualSupplier}</p>
+                        <p className="text-xs text-muted">
+                            {r.code ? `code ${r.code} \u00b7 ` : ''}{shortDate(r.on)}{r.invoice ? `, ${r.invoice}` : ''}
+                        </p>
+                    </div>
+                    {r.cannot ? (
+                        <p className="text-xs text-muted">Cannot be compared. {WHY[r.why] || WHY.units}</p>
+                    ) : (
+                        <div className="min-w-0">
+                            <Spark series={r.series} down={!r.up} />
+                            <p className="text-xs text-muted tabular-nums mt-0.5">
+                                {r.usualSupplier} {priceText(r.was)}{r.usualFrom === 'recipes' ? ' in recipes' : ''} to{' '}
+                                <b className="text-gray-900">{r.supplier} {priceText(r.now)}</b> {r.unit}
+                            </p>
+                        </div>
+                    )}
+                    {r.cannot
+                        ? <div className="sm:text-right"><Pill tone="grey">Cannot compare</Pill></div>
+                        : <Money change={r.change} effect={r.effect} under={r.split} />}
+                </Row>
             ))}
         </Card>
     )
@@ -979,7 +1070,7 @@ function OffList({ rows, threshold }) {
                             )}
                         </div>
                         <p className="text-xs text-muted mb-2">
-                            {fmtMoney(r.money)} this week
+                            {fmtMoney(r.money)} this week{r.from ? `, from ${r.from}` : ''}
                             {r.change != null ? `, ${pct(r.change)} a unit against the list` : ''}
                         </p>
                         <div className="grid sm:grid-cols-2 gap-2">
@@ -1178,6 +1269,12 @@ function Ledger({ section }) {
         ['Same product, new price', section.moves.map(m => ({
             key: m.key, name: m.name, what: `${m.pack || ''} code ${m.code}, ${shortDate(m.on)} ${m.invoice || ''}`,
             before: `${priceText(m.was, m.per)} ${m.per}`, now: priceText(m.now, m.per), change: pct(m.change), money: signed(m.effect),
+        }))],
+        ['Same product, another supplier', (section.elsewhere || []).map(x => ({
+            key: `else:${x.key}`, name: x.name,
+            what: `from ${x.supplier}, ${x.code ? `code ${x.code}, ` : ''}${shortDate(x.on)} ${x.invoice || ''}`,
+            before: x.was == null ? '' : `${priceText(x.was)} ${x.unit}`, now: x.cannot ? 'cannot compare' : priceText(x.now),
+            change: pct(x.change), money: x.cannot ? '' : signed(x.effect),
         }))],
         ['Not what we should be buying', (section.offList || []).filter(x => !x.quiet).map(x => ({
             key: `off:${x.productId}`, name: x.name, what: `${x.bought.map(b => b.name).join(', ')} instead`,

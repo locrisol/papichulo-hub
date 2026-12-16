@@ -13,6 +13,13 @@
 //   Same product, new price     the same code, against its own last delivery,
 //                               dated by the invoice. The only thing ever
 //                               called a price rise or a price drop.
+//   Same product, another       what was bought from a supplier other than the
+//   supplier                    usual one's, per unit against the usual
+//                               supplier's last delivery, with what it came to
+//                               (December 2026, when Henderson and Conaty
+//                               were read line by line). Nothing is ever
+//                               "moved to" a supplier on its own: the usual
+//                               one changes when somebody says so.
 //   Not what we should be       what was bought instead of the Recommended
 //   buying                      list, against what recipes cost it at from
 //                               the list, with the dishes it pushed over the
@@ -48,8 +55,8 @@ import { pricesAsAt } from '@/lib/pricesAsAt'
 import { dishRises, recipesAtPaid } from '@/lib/mixCost'
 import { costsFromTheList } from '@/lib/brandVersions'
 import { addDays, dayMonth, stampDay } from '@/lib/dates'
-import { samePrice, sameWords, similarWords, SAME_WORDS, byPieceWeight } from '@/lib/invoiceImport'
-import { readPackSize, mend } from '@/lib/invoiceSysco'
+import { samePrice, pricesLooseByItem, sameWords, similarWords, SAME_WORDS, byPieceWeight } from '@/lib/invoiceImport'
+import { readPackSize, packItems, mend } from '@/lib/invoiceSysco'
 import {
     claimBalance, claimIsOpen, claimKind, CLAIM_KINDS, NOT_LOGGED, voidedBy, sentBack, fromEarlierWeeks,
 } from '@/lib/invoiceClaims'
@@ -136,6 +143,8 @@ function delivery(l) {
         invoiceId: l.invoice_id || l.invoices?.id || null,
         code: l.supplier_code,
         supplierId: l.invoices?.supplier_id || null,
+        // Who it was bought from, in words, for the report's own sentences.
+        supplier: l.invoices?.suppliers?.name || '',
         key: versionKey(l.invoices?.supplier_id || null, l.supplier_code),
         date: l.invoices?.invoice_date || null,
         number: l.invoices?.invoice_number || null,
@@ -148,6 +157,11 @@ function delivery(l) {
         units,
         perCase,
         perUnit,
+        // How many items a loose only line's case price was multiplied up
+        // from. See samePrice.
+        items: !num(l.cases) && num(l.units) !== 0 && pricesLooseByItem(l.invoices?.suppliers?.name)
+            ? (packItems(l.pack_size) || 1)
+            : 1,
         cases: num(l.cases),
         loose: num(l.units),
         // What the line came to on the paper, before VAT. The prices are
@@ -170,7 +184,7 @@ function paperOrder(a, b) {
 // printing it to the cent can explain. See samePrice.
 function sameAs(before, after) {
     return samePrice(
-        { perCase: after.perCase, units: after.units },
+        { perCase: after.perCase, units: after.units, items: Math.max(before.items || 1, after.items || 1) },
         { price_per_case: before.perCase, units_per_case: before.units, price_per_unit: before.perUnit },
     )
 }
@@ -642,6 +656,133 @@ export function switchesIn(all, { weekStart, weekEnd, prices = [], codes = [], v
 }
 
 // ---------------------------------------------------------------------------
+// Same product, another supplier
+// ---------------------------------------------------------------------------
+
+// The usual supplier's last delivery of a product that can stand as its price:
+// from that supplier itself (a code in the usual one's group from another is
+// not its price), with a price a unit, counted the same way as the rest.
+function usualDelivery(all, productId, usual, lineage, test = () => true) {
+    return lastOf(all, d => d.productId === productId && d.supplierId === usual.row.supplier_id
+        && d.perUnit > 0 && !cannotCompare(d) && isUsual(d, usual, lineage) && test(d))
+}
+
+// Who a supplier is, in words: the suppliers read for the report, else any
+// delivery it made, which carries its name.
+function supplierNames(all, suppliers) {
+    const names = new Map((suppliers || []).map(s => [s.id, s.name]))
+    for (const d of all) {
+        if (d.supplierId && d.supplier && !names.has(d.supplierId)) names.set(d.supplierId, d.supplier)
+    }
+    return names
+}
+
+// Every product bought this week from a supplier other than the one recipes
+// cost it from (his, 14 December 2026), per unit against that supplier's last
+// delivery, or against what recipes cost it at when it has never come. The
+// money is what this week's deliveries cost over what they would have at the
+// usual supplier's price, the formula of a price move with another supplier's
+// price for the old one.
+//
+// Left out, because something else already says it or there is nothing to say:
+//   - another code from the usual supplier (Same product, new price)
+//   - a version that reads as the usual one, or bought either way as a group
+//   - a version bought instead of the Recommended list (Not what we should be
+//     buying). One bought while both are on the list is here, against the
+//     one recipes cost from
+//   - a line waiting in Review, and a product with no usual version
+//   - the same price, to what a percentage of a twentieth says
+//
+// One that cannot be compared stays, with the reason and no money.
+export function otherSupplier(all, {
+    weekStart, weekEnd, prices = [], codes = [], versions = [], requests = [], suppliers = [],
+}) {
+    const lineage = lineageOf(codes)
+    const names = supplierNames(all, suppliers)
+    const priceById = new Map((prices || []).map(p => [p.id, p]))
+    const waiting = new Set((requests || []).filter(r => r.supplier_code && !r.answer)
+        .map(r => versionKey(r.supplier_id, r.supplier_code)))
+
+    const groups = new Map()
+    for (const d of all) {
+        if (d.date < weekStart || d.date > weekEnd || !d.productId || !d.supplierId || waiting.has(d.key)) continue
+        const usual = usualFor(d.productId, prices, codes)
+        if (!usual?.row.supplier_id || usual.row.supplier_id === d.supplierId) continue
+        if (isUsual(d, usual, lineage) || offTheListLine(d, priceById, versions)) continue
+        const key = `${d.productId}|${d.key}`
+        if (!groups.has(key)) groups.set(key, { usual, list: [] })
+        groups.get(key).list.push(d)
+    }
+
+    const out = []
+    for (const [key, { usual, list }] of groups) {
+        const last = list[list.length - 1]
+        const usualLast = usualDelivery(all, last.productId, usual, lineage, d => d.date <= weekEnd)
+        const rowUnits = num(usual.row.units_per_case)
+        const recipe = usual.row.price_per_unit != null
+            ? num(usual.row.price_per_unit)
+            : (rowUnits > 0 ? num(usual.row.price_per_case) / rowUnits : null)
+        const usualPer = usualLast?.perUnit ?? (recipe || null)
+        const usualUnits = usualLast ? usualLast.units : (rowUnits > 0 ? rowUnits : null)
+
+        const weight = cannotCompare(last)
+        const cannot = weight || usualPer == null || outOfReason(last.perUnit, usualPer)
+        const change = cannot ? null : pctOf(last.perUnit, usualPer)
+        if (change != null && Math.abs(change) < 0.05) continue
+
+        // In cases when the two packs are the same and nothing came loose,
+        // otherwise in the product's own unit: a 480 g and a 425 g pack of
+        // paprika are a price a kilo.
+        const unit = unitOf(last)
+        const samePack = usualUnits != null && list.every(d => d.units != null && Math.abs(d.units - usualUnits) < 0.0005)
+        const byCase = samePack && list.every(d => !d.loose)
+        const effect = cannot ? 0 : round2(list.reduce((t, d) => (
+            t + (d.perUnit ? d.cost * (1 - usualPer / d.perUnit) : 0)
+        ), 0))
+        const quantity = byCase
+            ? list.reduce((t, d) => t + d.cases, 0)
+            : list.reduce((t, d) => t + (d.perUnit ? d.cost / d.perUnit : 0), 0)
+        const numbers = [...new Set(list.map(d => d.number).filter(Boolean))]
+
+        out.push({
+            key,
+            productId: last.productId,
+            name: nameOf(last),
+            code: last.code,
+            pack: last.pack,
+            supplier: names.get(last.supplierId) || last.supplier || 'another supplier',
+            usualSupplier: names.get(usual.row.supplier_id) || usualLast?.supplier || 'the usual supplier',
+            usualCode: usual.code,
+            usualFrom: usualLast ? 'delivery' : 'recipes',
+            unit,
+            was: usualPer == null ? null : round4(usualPer),
+            now: round4(last.perUnit),
+            change,
+            up: change > 0,
+            effect,
+            // "4 cases, €2.47 less each", in words here because the mail
+            // cannot import this file and must say what the page says.
+            split: cannot ? '' : eachWords({
+                quantity,
+                each: quantity > 0 ? effect / quantity : null,
+                unit: byCase ? 'a case' : unit,
+                mixed: new Set(list.map(d => round4(d.perUnit))).size > 1,
+            }),
+            cannot,
+            why: cannot ? whyNot(last, weight) : null,
+            deliveries: list.length,
+            on: list[0].date,
+            invoice: numbers.join(', '),
+            // Every delivery of the product over the last eight weeks from
+            // whoever it came, so the chart shows the step between them.
+            series: historyOf(all, d => d.productId === last.productId, weekStart, weekEnd),
+        })
+    }
+    return out.sort((a, b) => Number(a.cannot) - Number(b.cannot)
+        || Math.abs(b.effect) - Math.abs(a.effect) || a.name.localeCompare(b.name))
+}
+
+// ---------------------------------------------------------------------------
 // Three in a row
 // ---------------------------------------------------------------------------
 
@@ -650,8 +791,9 @@ export function switchesIn(all, { weekStart, weekEnd, prices = [], codes = [], v
 // By delivery rather than by line: two lines of it on one invoice are one
 // delivery, and an invoice carrying the usual one as well breaks the run. Only
 // asked while one of the three is this week's, so it is a question about now.
-export function usualSuggestions(all, { weekStart, weekEnd, prices = [], codes = [], versions = [] }) {
+export function usualSuggestions(all, { weekStart, weekEnd, prices = [], codes = [], versions = [], suppliers = [] }) {
     const lineage = lineageOf(codes)
+    const names = supplierNames(all, suppliers)
     const byProduct = new Map()
     for (const d of all) {
         if (!d.productId || d.date > weekEnd) continue
@@ -698,11 +840,21 @@ export function usualSuggestions(all, { weekStart, weekEnd, prices = [], codes =
         // Recipes would cost from this row's own price, so it has to have one.
         if (row.price_per_unit == null || !num(row.price_per_unit)) continue
 
+        // Another supplier, not another version from the same one: the box
+        // names both and what the move would be worth in a week. The usual
+        // one's last delivery, or what recipes cost it at.
+        const usualLast = usualDelivery(list, productId, usual, lineage)
+        const usualPer = usualLast?.perUnit ?? recipe
         out.push({
             productId,
             name: nameOf(sample),
             code: sample.code,
             codeRowId: codeRow.id,
+            supplier: names.get(sample.supplierId) || sample.supplier || '',
+            usualSupplier: names.get(usual.row.supplier_id) || usualLast?.supplier || '',
+            usualPer: usualPer == null ? null : round4(usualPer),
+            usualFrom: usualLast ? 'delivery' : 'recipes',
+            perWeek: weeklyGap(list, { weekEnd, usualPer, per: sample.perUnit }),
             ownPriceId: row.id,
             ownPriceOk: true,
             replaces: codeRow.replaces_code || null,
@@ -725,6 +877,33 @@ export function usualSuggestions(all, { weekStart, weekEnd, prices = [], codes =
         })
     }
     return out
+}
+
+// "about €8.90 a week less at what we usually buy", or nothing when the week
+// cannot be worked out. Said in the box asking whether another supplier is the
+// usual one now, and again when it is pressed.
+export function weeklyWords(item) {
+    if (item?.perWeek == null || Math.abs(item.perWeek) < 0.005) return ''
+    return `about ${fmtMoney(Math.abs(item.perWeek))} a week ${item.perWeek < 0 ? 'less' : 'more'} at what we usually buy`
+}
+
+// Whether a version bought is another supplier's from the one recipes cost it
+// from, and so is worth naming both.
+export const fromAnotherSupplier = item => !!item?.supplier && !!item?.usualSupplier
+    && item.supplier !== item.usualSupplier && item.usualPer != null
+
+// What buying a product at `per` instead of `usualPer` is worth in a week, at
+// what is usually bought: the quantity a week over the last USUAL_WEEKS, in the
+// product's own unit, times the gap. Negative is less. Nothing when either price
+// is missing or the two cannot be counted the same way.
+function weeklyGap(list, { weekEnd, usualPer, per }) {
+    if (usualPer == null || per == null || outOfReason(per, usualPer)) return null
+    const from = addDays(weekEnd, -7 * USUAL_WEEKS + 1)
+    const quantity = list
+        .filter(d => d.date >= from && d.date <= weekEnd && d.perUnit > 0 && d.cost > 0 && !cannotCompare(d))
+        .reduce((t, d) => t + d.cost / d.perUnit, 0) / USUAL_WEEKS
+    const money = round2(quantity * (per - usualPer))
+    return Math.abs(money) < 0.005 ? null : money
 }
 
 // ---------------------------------------------------------------------------
@@ -865,7 +1044,9 @@ export const USUAL_WEEKS = 12
 export const COMPARED_WEEKS = 8
 const SHOP_GROUPS = [['food', 'Food'], ['packaging', 'Packaging'], ['cleaning', 'Cleaning'], ['other', 'Other']]
 
-export function usualShop(all, { weekEnd, weeks = USUAL_WEEKS, compare = COMPARED_WEEKS }) {
+export function usualShop(all, {
+    weekEnd, weeks = USUAL_WEEKS, compare = COMPARED_WEEKS, prices = null, events = null, codes = [],
+}) {
     const ends = Array.from({ length: compare + 1 }, (_, i) => addDays(weekEnd, -7 * (compare - i)))
     const from = addDays(weekEnd, -7 * weeks + 1)
     const keyOf = d => d.productId || d.key
@@ -881,7 +1062,7 @@ export function usualShop(all, { weekEnd, weeks = USUAL_WEEKS, compare = COMPARE
         const list = paid.get(keyOf(d)) || []
         const before = list[list.length - 1]
         if (before && outOfReason(d.perUnit, before[1])) { misread.add(d.id); continue }
-        list.push([d.date, d.perUnit])
+        list.push([d.date, d.perUnit, d.supplierId, d])
         paid.set(keyOf(d), list)
     }
     const priceAt = (key, end) => {
@@ -893,6 +1074,29 @@ export function usualShop(all, { weekEnd, weeks = USUAL_WEEKS, compare = COMPARE
         }
         return per
     }
+    // Who charged it, so a product that changed supplier can be told from one
+    // whose price moved.
+    const supplierAt = (key, end) => {
+        const list = paid.get(key)
+        let who = list[0][2]
+        for (const [date, , supplier] of list) {
+            if (date > end) break
+            who = supplier
+        }
+        return who
+    }
+    const lastAt = (key, end) => {
+        let at = null
+        for (const entry of paid.get(key)) {
+            if (entry[0] > end) break
+            at = entry[3]
+        }
+        return at
+    }
+    // Who was the usual supplier at the start of the window, and the group it
+    // bought either way in. Only known when the prices are given.
+    const lineage = lineageOf(codes)
+    const thenPrices = prices ? (events ? pricesAsAt(prices, events, ends[0]) : prices) : null
 
     // What each group bought, product by product, over the weeks.
     const bought = new Map()
@@ -916,7 +1120,41 @@ export function usualShop(all, { weekEnd, weeks = USUAL_WEEKS, compare = COMPARE
             .filter(m => Math.abs(m.money) >= 0.01)
             .sort((a, b) => Math.abs(b.money) - Math.abs(a.money) || a.name.localeCompare(b.name))
             .slice(0, 3)
-        return { group, label, now, was, money: round2(now - was), change: pctOf(now, was), series, movers, products: items.length }
+        // **The part of it that came from buying somewhere else** (his, 14
+        // December 2026): the products whose last price at the end of the
+        // window is from another supplier than at its start. It shows for as
+        // long as the window does, 8 weeks, so the saving after a move is on
+        // the report with no record of the move kept.
+        const moved = items
+            .filter(item => {
+                // Moved only from the usual supplier of the start, to
+                // another one that is not bought either way with it. Not
+                // against the usual one today: once Conaty is made the usual
+                // one the saving still shows for the weeks the window holds.
+                if (!thenPrices || typeof item.key !== 'string' || item.key.includes('|')) return false
+                const usual = usualFor(item.key, thenPrices, codes)
+                const from = supplierAt(item.key, ends[0])
+                const to = supplierAt(item.key, weekEnd)
+                const end = lastAt(item.key, weekEnd)
+                return !!usual && from === usual.row.supplier_id && to && from !== to && !isUsual(end, usual, lineage)
+            })
+            .map(item => ({
+                name: item.name,
+                money: round2(item.quantity * (priceAt(item.key, weekEnd) - priceAt(item.key, ends[0]))),
+            }))
+            .filter(m => Math.abs(m.money) >= 0.01)
+        const away = round2(moved.reduce((t, m) => t + m.money, 0))
+        const elsewhere = moved.length && Math.abs(away) >= 0.01
+            ? {
+                money: away,
+                names: moved.map(m => m.name).sort((a, b) => a.localeCompare(b)),
+                words: `${fmtMoney(Math.abs(away))} a week ${away < 0 ? 'less' : 'more'} (${listNames(moved.map(m => m.name).sort((a, b) => a.localeCompare(b)))})`,
+            }
+            : null
+        return {
+            group, label, now, was, money: round2(now - was), change: pctOf(now, was), series, movers,
+            products: items.length, elsewhere,
+        }
     })
 
     return { weeks, compare, since: ends[0], groups }
@@ -1190,11 +1428,10 @@ export function offTheList(all, {
     const byProduct = new Map()
     for (const d of all) {
         if (d.date < weekStart || d.date > weekEnd || !d.productId || !d.priceId) continue
-        if (waiting.has(d.key) || d.product?.recommends === 'any') continue
-        const bought = (versions || []).find(v => v.id === priceById.get(d.priceId)?.version_id)
-        if (!bought || (bought.is_recommended && bought.is_active !== false)) continue
-        const set = (versions || []).filter(v => v.product_id === d.productId && v.is_recommended && v.is_active !== false)
-        if (!set.length) continue
+        if (waiting.has(d.key)) continue
+        const off = offTheListLine(d, priceById, versions)
+        if (!off) continue
+        const { bought, set } = off
         if (!byProduct.has(d.productId)) byProduct.set(d.productId, { first: d, set, lines: [] })
         byProduct.get(d.productId).lines.push({ d, bought })
     }
@@ -1232,12 +1469,17 @@ export function offTheList(all, {
             })
         }
         const bought = [...byVersion.values()]
+        // Said beside what it came to, when it came from somewhere the list
+        // does not: "from Conaty".
+        const recommendedFrom = set.map(v => v.suppliers?.name || '')
+        const away = [...new Set(bought.map(b => b.supplier).filter(Boolean))].filter(n => !recommendedFrom.includes(n))
         const dishes = dearest == null ? [] : dishRises(productId, dearest, { ...menu, costPrices, threshold })
         out.push({
             productId,
             name,
             unit: unitOf(first),
             bought,
+            from: namesList(away),
             recommended: set.map(v => ({ name: v.name || name, supplier: v.suppliers?.name || '', code: v.supplier_code || null })),
             costed: costed == null ? null : round4(costed),
             borrowed: !!cost?.borrowed,
@@ -1249,6 +1491,18 @@ export function offTheList(all, {
         })
     }
     return out.sort((a, b) => Number(a.quiet) - Number(b.quiet) || b.extra - a.extra || a.name.localeCompare(b.name))
+}
+
+// A line "Not what we should be buying" lists: a version of a product with a
+// Recommended set, bought and not one of that set. The version bought and the
+// set, or nothing. One place, so the card about another supplier leaves out
+// exactly what that card already says.
+function offTheListLine(d, priceById, versions) {
+    if (!d.productId || !d.priceId || d.product?.recommends === 'any') return null
+    const bought = (versions || []).find(v => v.id === priceById.get(d.priceId)?.version_id)
+    if (!bought || (bought.is_recommended && bought.is_active !== false)) return null
+    const set = (versions || []).filter(v => v.product_id === d.productId && v.is_recommended && v.is_active !== false)
+    return set.length ? { bought, set } : null
 }
 
 // What was bought this week that is waiting on a review: the lines carrying a
@@ -1292,7 +1546,7 @@ export function notChecked(read) {
 export function priceWeek({
     weekStart, weekEnd, lines = [], credits = [], invoices = [], prices = [], codes = [], claims = [],
     documents = [], versions = [], requests = [], events = null, threshold = DEFAULT_RECIPE_GAP, today = null,
-    costPrices = [], menu = {},
+    costPrices = [], menu = {}, suppliers = [],
 }) {
     const all = deliveriesFrom(lines, credits)
     const then = events ? pricesAsAt(prices, events, weekEnd) : prices
@@ -1319,7 +1573,9 @@ export function priceWeek({
     // on, and one that cannot be compared, said in a week it was bought.
     const behind = new Set(recipesOff.flatMap(r => r.because.map(b => b.productId)))
     const recipes = gaps.filter(r => (r.state === 'cannot' || behind.has(r.productId)) && !fixedSince(r, threshold))
-    const suggestions = withSince(usualSuggestions(all, { ...scope, versions }), 'usual', prices, codes)
+    const suggestions = withSince(usualSuggestions(all, { ...scope, versions, suppliers }), 'usual', prices, codes)
+    const elsewhere = otherSupplier(all, { ...scope, versions, requests, suppliers })
+    const away = elsewhere.filter(x => !x.cannot)
     const back = cameBack(credits, claims, { weekStart, weekEnd, invoices })
     const owed = stillOwed(claims)
     // `invoices` also carries the documents this week's claims were put
@@ -1327,7 +1583,7 @@ export function priceWeek({
     const earlier = fromEarlierWeeks(claims, invoices, weekStart)
     const fresh = newCodes(all, scope)
     const read = readFrom(documents)
-    const shop = usualShop(all, { weekEnd })
+    const shop = usualShop(all, { weekEnd, prices, events, codes })
     const offList = offTheList(all, { weekStart, weekEnd, prices: then, versions, costPrices, requests, menu, threshold })
     const named = offList.filter(x => !x.quiet)
     const waiting = waitingOnReview(all, requests, { weekStart, weekEnd })
@@ -1349,6 +1605,7 @@ export function priceWeek({
         notChecked: unchecked,
         moves,
         doubtful,
+        elsewhere,
         switches: [],
         recipesOff,
         recipes,
@@ -1363,6 +1620,9 @@ export function priceWeek({
             moves: round2(moves.reduce((t, m) => t + m.effect, 0)),
             movesUp: moves.filter(m => m.up).length,
             movesDown: moves.filter(m => !m.up).length,
+            elsewhere: round2(away.reduce((t, x) => t + x.effect, 0)),
+            elsewhereUp: away.filter(x => x.up).length,
+            elsewhereDown: away.filter(x => !x.up).length,
             switches: 0,
             offList: round2(named.reduce((t, x) => t + x.extra, 0)),
             offListCount: named.length,
@@ -1509,7 +1769,7 @@ export function priceWords(section) {
     const out = []
     const {
         moves = [], doubtful = [], switches = [], recipes = [], back = [], owed = [], earlier = [], totals = {},
-        offList = [],
+        offList = [], elsewhere = [],
     } = section || {}
 
     if (moves.length) {
@@ -1520,6 +1780,16 @@ export function priceWords(section) {
             ? ''
             : `, ${fmtMoney(Math.abs(totals.moves))} ${totals.moves > 0 ? 'more' : 'less'} this week`
         out.push(`${way} ${listed(moves.map(m => m.name))}${money}.`)
+    }
+
+    // Bought from a supplier other than the usual one, said once with what it
+    // came to against the usual supplier's price. Not on a report sent before.
+    const away = elsewhere.filter(x => !x.cannot)
+    if (away.length) {
+        const way = totals.elsewhereUp && totals.elsewhereDown
+            ? `At another supplier: ${totals.elsewhereUp} dearer and ${totals.elsewhereDown} cheaper:`
+            : totals.elsewhereUp ? 'Dearer at another supplier:' : 'Cheaper at another supplier:'
+        out.push(`${way} ${listed(away.map(x => x.name))}, ${moneyWay(totals.elsewhere, 'at the usual supplier')}.`)
     }
 
     if (doubtful.length) {

@@ -25,7 +25,7 @@ import { reprintDue, dueToKeep } from '@/lib/allergenSheet'
 import { compareSheet } from '@/lib/sheetAt'
 import { weeksBack, byWeek } from '@/lib/reportChart'
 import { FOOD, PACKAGING } from '@/lib/invoiceCategories'
-import { chartSpecs, deliveryRates, accountColour } from '@/lib/reportCharts'
+import { chartSpecs, deliveryRates, accountColour, supplierWeeks } from '@/lib/reportCharts'
 import { brandFor } from '@/lib/platformBrand'
 import { uploadCharts, sendReport, sendWords } from '@/lib/reportMail'
 import ReportComments from '@/components/reports/ReportComments'
@@ -41,7 +41,7 @@ import useWhatWasOn from '@/components/reports/useWhatWasOn'
 import ReportWhatWasOn from '@/components/reports/ReportWhatWasOn'
 import useCleaningWeek from '@/components/reports/useCleaningWeek'
 import ReportCleaning from '@/components/reports/ReportCleaning'
-import { claimActions } from '@/lib/invoiceReport'
+import { claimActions, weeklyWords, fromAnotherSupplier } from '@/lib/invoiceReport'
 import {
     monthOf, monthFigures, monthBlockers, monthWarnings, monthOnline, weeksToday, overheadsUntyped, isMonthly,
     missingDaysHeld, monthDelivery, deliveryUntyped,
@@ -127,6 +127,9 @@ export default function ReportPage() {
     // The weeks behind this one, for the charts. Read once, from the same
     // tables the figures come from, so a line and a card can never differ.
     const [history, setHistory] = useState([])
+    // The suppliers the spend chart draws, biggest first, worked out with the
+    // history rows they are columns of.
+    const [spendSuppliers, setSpendSuppliers] = useState([])
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState('')
     // Why the last read of the week stopped short, or empty when it did not.
@@ -277,7 +280,9 @@ export default function ReportPage() {
                 ...deliveryUntyped(monthLines, report.week_start), ...reviewHeld]
             : [])
         : [...deliveryHeld, ...reviewHeld, ...unsaid]
-    const specs = chartSpecs({ onlinePlatforms, corporatePlatforms, deliveryTarget: targets.delivery })
+    const specs = chartSpecs({
+        onlinePlatforms, corporatePlatforms, deliveryTarget: targets.delivery, suppliers: spendSuppliers,
+    })
 
     // How the last send went, so somebody who presses publish is told whether
     // five people have the week or nobody does.
@@ -557,7 +562,7 @@ export default function ReportPage() {
             const weekStarts = weeksBack(weekStart)
             const yearFrom = weekStarts[0]
 
-            const [hDays, hSpend, hLabour, hReports] = await Promise.all([
+            const [hDays, firstSpend, hLabour, hReports, hSuppliers] = await Promise.all([
                 // A day past the week, for this week's platform statements.
                 // It lands in a week the charts do not draw.
                 supabase.from('sales_records')
@@ -571,10 +576,10 @@ export default function ReportPage() {
                 // the same figures, so whichever page each lands on, nothing
                 // is counted twice or missed.
                 everyRow(() => supabase.from('invoice_cost_by_category')
-                    .select('cost_date, category, amount')
+                    .select('cost_date, category, amount, supplier_id')
                     .eq('restaurant_id', head.restaurant_id)
                     .gte('cost_date', yearFrom).lte('cost_date', end)
-                    .order('cost_date').order('category').order('amount')),
+                    .order('cost_date').order('category').order('supplier_id').order('amount')),
                 supabase.from('labour_by_day')
                     .select('entry_date, labour_cost')
                     .eq('restaurant_id', head.restaurant_id)
@@ -588,10 +593,26 @@ export default function ReportPage() {
                     .eq('restaurant_id', head.restaurant_id)
                     .eq('weeks', 1)
                     .gte('week_start', yearFrom).lte('week_start', weekStart),
+                // Names for the spend chart's blocks.
+                supabase.from('suppliers').select('id, name'),
             ])
             // The charts go out as pictures, so a year that did not come back
             // would be mailed as a line along the bottom.
-            const lost = hDays.error || hSpend.error || hLabour.error || hReports.error
+            // A database that 019 has not been run on has no supplier_id to
+            // select, and a read that stops every report is a worse trade than
+            // a missing chart. Read again as it was before the chart, and draw
+            // no supplier chart; any other error stops as it always has.
+            let hSpend = firstSpend
+            let supplierColumn = true
+            if (firstSpend.error?.code === '42703') {
+                supplierColumn = false
+                hSpend = await everyRow(() => supabase.from('invoice_cost_by_category')
+                    .select('cost_date, category, amount')
+                    .eq('restaurant_id', head.restaurant_id)
+                    .gte('cost_date', yearFrom).lte('cost_date', end)
+                    .order('cost_date').order('category').order('amount'))
+            }
+            const lost = hDays.error || hSpend.error || hLabour.error || hReports.error || hSuppliers.error
             if (lost) return lost
 
             const trading = (hDays.data || []).filter(d => !d.is_closed)
@@ -646,6 +667,15 @@ export default function ReportPage() {
             // the same row and quietly draw the wrong line.
             const platformRows = platformWeeks({ platforms: allPlatforms, days: hDays.data || [], weeks: weekStarts })
 
+            // What each supplier was paid, out of the same rows as food and
+            // packaging above, so the blocks add up to them.
+            const spent = supplierWeeks({
+                spend: supplierColumn ? hSpend.data || [] : [],
+                weeks: weekStarts,
+                names: new Map((hSuppliers.data || []).map(sp => [sp.id, sp.name])),
+            })
+            setSpendSuppliers(spent.suppliers)
+
             setHistory(weekStarts.map(week => {
                 const row = {
                     week,
@@ -655,6 +685,7 @@ export default function ReportPage() {
                     packaging: packWeeks.get(week) || 0,
                     labour: labourWeeks.get(week) || 0,
                     ...platformRows.get(week),
+                    ...spent.rows.get(week),
                 }
 
                 // Null, not nought, for a week nobody wrote up. The chart
@@ -1117,7 +1148,7 @@ export default function ReportPage() {
             // stopping the report.
             const charts = await uploadCharts({
                 reportId: report.id, rows: history, onlinePlatforms, corporatePlatforms,
-                deliveryTarget: targets.delivery,
+                suppliers: spendSuppliers, deliveryTarget: targets.delivery,
             })
 
             // What the last mail said, kept so the next one can say what
@@ -1207,7 +1238,7 @@ export default function ReportPage() {
         try {
             const charts = await uploadCharts({
                 reportId: report.id, rows: history, onlinePlatforms, corporatePlatforms,
-                deliveryTarget: targets.delivery, test: true,
+                suppliers: spendSuppliers, deliveryTarget: targets.delivery, test: true,
             })
             const result = await sendReport({
                 reportId: report.id, test: true, figures: frozenFigures(), charts,
@@ -1399,12 +1430,17 @@ export default function ReportPage() {
     function makeUsual(item, key) {
         const to = livePrices.prices.find(p => p.id === item.priceId)
         const from = livePrices.prices.find(p => p.id === item.fromPriceId)
+        // Another supplier: the note keeps who it was before, which the price
+        // row moved from does not say (14 December 2026).
+        const across = fromAnotherSupplier(item)
+        const weekly = weeklyWords(item)
         return decidePrice(key, {
             title: `Make ${item.bought} the usual one?`,
             message: `Recipes with ${item.name} in them will cost it at ${fmtMoney(item.rowPer)} ${item.unit}, `
                 + `the price the Hub has for ${item.bought} (code ${item.code}), and the report will compare `
-                + 'everything else with it from now on. If that price is not what is paid now, the report '
-                + 'says so next.',
+                + 'everything else with it from now on. '
+                + (across ? `That moves it from ${item.usualSupplier} to ${item.supplier}${weekly ? `, ${weekly}` : ''}. ` : '')
+                + 'If that price is not what is paid now, the report says so next.',
             confirmLabel: 'Make it the usual one',
         }, async () => {
             if (!to || to.price_per_unit == null) return 'That price is not in the Hub any more. Reload the page.'
@@ -1415,7 +1451,10 @@ export default function ReportPage() {
             const { error: e2 } = await supabase.rpc('set_cost_row', { price: move.on })
             if (e2) return friendlyError(e2)
             const { error: e3 } = await supabase.from('product_price_events').insert({
-                ...move.event, note: `Bought as ${item.bought} three times in a row`,
+                ...move.event,
+                note: across
+                    ? `Bought from ${item.supplier} three times in a row. Was ${item.usualSupplier}`
+                    : `Bought as ${item.bought} three times in a row`,
             })
             return e3 ? friendlyError(e3) : null
         }, `${item.name} is costed from ${item.bought} now.`)
@@ -1774,6 +1813,9 @@ export default function ReportPage() {
                                                 onPutOnList: listClaims,
                                             }}
                                         />
+                                    )}
+                                    {section.key === 'prices_suppliers' && (
+                                        <PageChart spec={specs.suppliers} rows={history} />
                                     )}
                                     {section.key === 'people_ops' && (
                                         <ReportPaperwork

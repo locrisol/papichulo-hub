@@ -11,7 +11,7 @@ import { readPdfText } from '@/lib/pdfText'
 import {
     readDocument, whereItGoes, placeDocument, matchLines, pilesOf, documentTotals,
     documentBlocks, linePayload, invoicePayload, fillInPayload, fillInClaim, creditOnHandEntry,
-    documentTotal, typedAgain,
+    documentTotal, typedAgain, placeBlocks, creditedInvoice, formatOf, supplierFor,
 } from '@/lib/invoiceImport'
 import { mainCategory } from '@/lib/invoiceCategories'
 import { creditSettles, sentWeeks, canDetach } from '@/lib/invoiceClaims'
@@ -121,7 +121,7 @@ export default function InvoiceImportPage() {
                 // the first two and puts all of it back if it does not finish,
                 // and the note is what tells two typed on one day apart.
                 everyRow(() => supabase.from('invoices')
-                    .select('id, invoice_number, invoice_date, total_amount, supplier_id, document_type, entry_method, created_by, notes')
+                    .select('id, invoice_number, invoice_date, week_start, total_amount, supplier_id, document_type, entry_method, created_by, notes')
                     .eq('restaurant_id', restaurantId)
                     .order('id')),
                 // The supplier's own list, where it has been pasted. It is what
@@ -179,8 +179,13 @@ export default function InvoiceImportPage() {
     //
     // The reading happens here and the deciding happens in lib, so everything
     // below the parse can be tested without a PDF engine or a browser.
-    async function look(file) {
-        const base = { key: `${file.name}-${file.lastModified}`, name: file.name, state: 'working' }
+    //
+    // `lists` is what the Hub held when the file was chosen, or a newer copy
+    // when a file is read again after its account was linked.
+    async function look(file, lists = known) {
+        // The file itself is kept, so linking an account reads it again
+        // rather than asking for it to be chosen a second time.
+        const base = { key: `${file.name}-${file.lastModified}`, name: file.name, state: 'working', source: file }
         try {
             const { items } = await readPdfText(file)
             const doc = readDocument(items)
@@ -188,21 +193,24 @@ export default function InvoiceImportPage() {
                 return { ...base, state: 'blocked', blocks: ['That file is not a document the Hub can read.'] }
             }
 
-            const where = placeOf(doc, known, restaurantId, restaurants)
-            const supplier = known.suppliers.find(s => s.id === where.supplierId) || null
-            const mine = known.held.filter(h => h.supplier_id === where.supplierId)
+            const where = placeOf(doc, lists, restaurantId, restaurants)
+            const supplier = lists.suppliers.find(s => s.id === where.supplierId) || null
+            const mine = lists.held.filter(h => h.supplier_id === where.supplierId)
 
             const matched = matchLines({
                 lines: doc.lines,
-                codes: known.codes.filter(c => c.supplier_id === where.supplierId),
-                prices: known.prices.filter(p => p.supplier_id === where.supplierId),
-                versions: (known.versions || []).filter(v => v.supplier_id === where.supplierId),
+                codes: lists.codes.filter(c => c.supplier_id === where.supplierId),
+                prices: lists.prices.filter(p => p.supplier_id === where.supplierId),
+                versions: (lists.versions || []).filter(v => v.supplier_id === where.supplierId),
                 supplier,
                 date: doc.date,
             })
 
             const place = placeDocument(doc, mine)
-            const blocks = documentBlocks(doc)
+            const blocks = [...documentBlocks(doc), ...placeBlocks(place)]
+            // A credit that names only its order is for the invoice found
+            // among the batch or these, once the whole batch is read.
+            const recent = where.what === 'known' ? await recentInvoices(doc, where, lists) : []
 
             return {
                 ...base,
@@ -212,6 +220,7 @@ export default function InvoiceImportPage() {
                 place,
                 blocks,
                 matched,
+                recent,
                 piles: pilesOf(matched),
                 totals: documentTotals(matched),
                 restaurantName: restaurants?.find(r => r.id === where.restaurantId)?.name || null,
@@ -227,18 +236,50 @@ export default function InvoiceImportPage() {
         event.target.value = ''
         if (!chosen.length || !known) return
 
-        setReading(true)
         setError('')
         setSaid('')
+        await readAll(chosen, known)
+    }
 
-        // One at a time on purpose. Twenty PDF engines at once on a laptop is
-        // how a browser tab stops answering, and the whole batch is a few
-        // seconds either way.
+    // One at a time on purpose. Twenty PDF engines at once on a laptop is how a
+    // browser tab stops answering, and the whole batch is a few seconds either
+    // way.
+    async function readAll(chosen, lists) {
+        setReading(true)
         for (const file of chosen) {
-            const read = await look(file)
+            const read = await look(file, lists)
             setFiles(all => (all.some(f => f.key === read.key) ? all : [...all, read]))
         }
         setReading(false)
+    }
+
+    // The supplier's invoices already held that could be the one a credit
+    // names by its order alone, with the product codes on each. Only worked
+    // out for such a credit. The order of a held invoice is what the supplier's
+    // pasted list says, and a read that fails says nothing: the credit then
+    // counts on its own date, as it always has.
+    async function recentInvoices(doc, where, lists) {
+        if (doc.kind !== 'credit' || doc.orderReference || !doc.order || !doc.date) return []
+        const orderOf = new Map((lists.documents || [])
+            .filter(d => d.supplier_id === where.supplierId && d.document_type === 'invoice' && d.order_reference)
+            .map(d => [String(d.document_id), d.order_reference]))
+        const since = addDays(doc.date, -14)
+        const near = lists.held.filter(h => (
+            h.supplier_id === where.supplierId && h.document_type !== 'credit' && h.invoice_number
+            && h.invoice_date >= since && h.invoice_date <= doc.date
+            && orderOf.get(String(h.invoice_number)) === doc.order
+        ))
+        if (!near.length) return []
+        const { data, error: e1 } = await supabase.from('invoice_lines')
+            .select('invoice_id, supplier_code')
+            .in('invoice_id', near.map(h => h.id))
+        if (e1) return []
+        return near.map(h => ({
+            number: h.invoice_number,
+            date: h.invoice_date,
+            order: orderOf.get(String(h.invoice_number)),
+            codes: (data || []).filter(l => l.invoice_id === h.id).map(l => l.supplier_code),
+        }))
     }
 
     // An account number nobody has claimed. Asked once, and then the Hub knows
@@ -251,15 +292,18 @@ export default function InvoiceImportPage() {
         setLinking(null)
         if (e1) { setError(friendlyError(e1)); return }
 
-        setKnown(k => ({
-            ...k,
-            accounts: [...k.accounts, { supplier_id: supplierId, restaurant_id: restaurantId, account_no: accountNo }],
-        }))
+        const next = {
+            ...known,
+            accounts: [...known.accounts, { supplier_id: supplierId, restaurant_id: restaurantId, account_no: accountNo }],
+        }
+        setKnown(next)
         // The cards were all built against the old answer, so they are read
-        // again rather than patched. Anything else is two ideas of what a file
-        // says, and one of them stale.
+        // again, from the files already chosen, rather than patched. Anything
+        // else is two ideas of what a file says, and one of them stale.
+        const again = files.map(f => f.source).filter(Boolean)
         setFiles([])
-        setSaid('That account is linked now. Choose the files again.')
+        setSaid('That account is linked now.')
+        await readAll(again, next)
     }
 
     // A credit for an invoice that was typed in by hand, net of that credit, is
@@ -278,7 +322,8 @@ export default function InvoiceImportPage() {
     // in, not waiting to be filled in.
     const cards = useMemo(() => {
         const placed = files.map(read => placedNow(read, known, asNew))
-        return placed.map(file => (allowed.has(file.key) ? file : withCredit(file, placed, known)))
+        const named = placed.map(file => withInvoiceNamed(file, placed))
+        return named.map(file => (allowed.has(file.key) ? file : withCredit(file, named, known)))
     }, [files, known, allowed, asNew])
 
     // A file taken off forgets what was said about it, so choosing it again
@@ -471,6 +516,18 @@ export default function InvoiceImportPage() {
             .eq('restaurant_id', where.restaurantId)
             .eq('supplier_id', where.supplierId)
             .eq('document_id', doc.number)
+
+        // A credit that knows its invoice says so on the list row too, but only
+        // where the list left it empty: a list that carries a reference of its
+        // own (Sysco's, or an order) is not written over.
+        if (doc.kind === 'credit' && doc.orderReference) {
+            await supabase.from('supplier_documents')
+                .update({ order_reference: String(doc.orderReference) })
+                .eq('restaurant_id', where.restaurantId)
+                .eq('supplier_id', where.supplierId)
+                .eq('document_id', doc.number)
+                .is('order_reference', null)
+        }
 
         return null
     }
@@ -730,6 +787,8 @@ export default function InvoiceImportPage() {
                     accountNo={linking.doc.accountNo}
                     restaurantName={activeRestaurant?.name}
                     suppliers={known?.suppliers || []}
+                    suggested={supplierFor(linking.doc.format, known?.suppliers)?.id || ''}
+                    format={linking.doc.format}
                     onClose={() => setLinking(null)}
                     onLink={claimAccount}
                 />
@@ -796,6 +855,13 @@ function placeOf(doc, known, restaurantId, restaurants) {
             restaurantName: restaurants?.find(r => r.id === where.restaurantId)?.name || null,
         }
     }
+    // A document in one supplier's format on an account linked to another
+    // supplier, or to one nothing reads, would put its prices against the wrong
+    // one. A document with no format is not asked.
+    const supplier = known.suppliers?.find(s => s.id === where.supplierId) || null
+    if (doc.format && formatOf(supplier) !== doc.format) {
+        return { ...where, what: 'wrong_supplier', supplierName: supplier?.name }
+    }
     return where
 }
 
@@ -806,10 +872,21 @@ function placeOf(doc, known, restaurantId, restaurants) {
 function placedNow(file, known, asNew) {
     if (!file.doc || !known || file.where?.what !== 'known' || file.blocks?.length) return file
     const place = placeDocument(file.doc, known.held.filter(h => h.supplier_id === file.where.supplierId))
+    const blocks = [...file.blocks, ...placeBlocks(place)]
     const state = place.what === 'by_hand' && asNew.has(file.key)
         ? 'ready'
-        : stateOf({ where: file.where, place, blocks: file.blocks })
-    return { ...file, place, state }
+        : stateOf({ where: file.where, place, blocks })
+    return { ...file, place, blocks, state }
+}
+
+// A credit that names only its order gets the invoice it is for, from the
+// others in the batch or the held ones read with it. See creditedInvoice.
+function withInvoiceNamed(file, placed) {
+    const doc = file.doc
+    if (doc?.kind !== 'credit' || doc.orderReference || !doc.order) return file
+    const others = placed.filter(f => f.key !== file.key && f.doc && f.state !== 'blocked' && f.where?.supplierId === file.where?.supplierId)
+    const found = creditedInvoice(doc, { batch: others.map(f => f.doc), recent: file.recent })
+    return found ? { ...file, doc: { ...doc, orderReference: found } } : file
 }
 
 // A credit, held back while it may already be inside a total typed by hand.
@@ -823,7 +900,9 @@ function withCredit(file, placed, known) {
         batch: others.filter(f => f.state === 'ready').map(f => f.doc),
     })
     if (!onHand) return file
-    const waitingOn = others.find(f => f.state === 'by_hand' && f.doc?.number === onHand.invoiceNumber)
+    const waitingOn = onHand.invoiceNumber
+        ? others.find(f => f.state === 'by_hand' && f.doc?.number === onHand.invoiceNumber)
+        : null
     return { ...file, state: 'on_hand', onHand: { ...onHand, waitingOn: waitingOn?.name || null } }
 }
 

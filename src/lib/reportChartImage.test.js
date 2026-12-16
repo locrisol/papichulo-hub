@@ -181,3 +181,65 @@ describe('drawChart', () => {
         expect(ctx.calls.some(c => c[0] === 'arc')).toBe(true)
     })
 })
+
+describe('drawChart, stacked bars', () => {
+    const suppliers = [
+        { key: 'sp_a', label: 'Sysco', colour: '#1F4E5F' },
+        { key: 'sp_b', label: 'Deli Meats', colour: '#BC552B' },
+    ]
+    const weeks = Array.from({ length: 8 }, (_, i) => ({
+        week: week(i), sp_a: 2000 + i * 100, sp_b: i === 3 ? 0 : 900, spendTotal: 0,
+    }))
+    const spec = () => {
+        const s = chartSpecs({ suppliers }).suppliers
+        return { rows: weeks, series: s.series, stacked: s.stacked, bars: s.bars, format: s.format, formatAxis: s.formatAxis, title: s.title }
+    }
+
+    it('draws a block per supplier per week, in the supplier colours, as fills and not bands', () => {
+        const { canvas, ctx } = stub()
+        expect(drawChart(canvas, spec())).toBe(true)
+        // Eight weeks, seven of them with two blocks, and the key swatches.
+        const fills = ctx.calls.filter(c => c[0] === 'fillRect')
+        expect(fills.length).toBeGreaterThanOrEqual(15)
+        expect(ctx.calls.some(c => c[0] === 'closePath')).toBe(false)
+    })
+
+    it('writes the title and the suppliers in the key', () => {
+        const { canvas, ctx } = stub()
+        drawChart(canvas, spec())
+        const words = ctx.calls.filter(c => c[0] === 'fillText').map(c => c[1])
+        expect(words).toContain('SPENT WITH EACH SUPPLIER')
+        expect(words).toContain('Sysco')
+        expect(words).toContain('Deli Meats')
+    })
+
+    it('puts the week total over each bar when there is room, and keeps every mark in the picture', () => {
+        const { canvas, ctx } = stub()
+        drawChart(canvas, spec())
+        const words = ctx.calls.filter(c => c[0] === 'fillText').map(c => c[1])
+        expect(words).toContain('€2,900')
+        const height = parseInt(canvas.style.height, 10)
+        for (const c of ctx.calls.filter(k => k[0] === 'fillRect' || k[0] === 'fillText')) {
+            const x = c[0] === 'fillRect' ? c[1] : c[2]
+            const y = c[0] === 'fillRect' ? c[2] : c[3]
+            expect(x).toBeGreaterThanOrEqual(0)
+            expect(x).toBeLessThanOrEqual(MAIL_WIDTH)
+            expect(y).toBeGreaterThanOrEqual(0)
+            expect(y).toBeLessThanOrEqual(height)
+        }
+    })
+
+    it('leaves the totals off a year of bars too narrow to carry them', () => {
+        const { canvas, ctx } = stub()
+        const long = Array.from({ length: 52 }, (_, i) => ({ week: week(i), sp_a: 2000, sp_b: 900 }))
+        drawChart(canvas, { ...spec(), rows: long })
+        const words = ctx.calls.filter(c => c[0] === 'fillText').map(c => c[1])
+        expect(words).not.toContain('€2,900')
+    })
+
+    it('says it drew nothing for a year with no spend', () => {
+        const { canvas } = stub()
+        const empty = weeks.map(r => ({ week: r.week }))
+        expect(drawChart(canvas, { ...spec(), rows: empty })).toBe(false)
+    })
+})
