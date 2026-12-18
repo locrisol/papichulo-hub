@@ -2,8 +2,9 @@ import { useState } from 'react'
 import TimeField from '@/components/ui/TimeField'
 import Modal from '@/components/ui/Modal'
 import { dayLabel } from '@/lib/dates'
-import { shortTime, endLabel, fmtHours, hoursForDate } from '@/lib/roster'
-import { modalFooter, primaryButton, secondaryButton, rowButton, badge, labelClass, fieldClass } from '@/lib/controlStyles'
+import { shortTime, endLabel, fmtHours, hoursForDate, hoursChange as dayHoursChange, shiftTouchesChange } from '@/lib/roster'
+import ChangedHoursMark from '@/components/roster/ChangedHoursMark'
+import { modalFooter, primaryButton, secondaryButton, rowButton, badge, labelClass, fieldClass, changedHours } from '@/lib/controlStyles'
 import ErrorBanner from '@/components/ui/ErrorBanner'
 import { NO_COLOUR } from '@/lib/team'
 import { windowOf, windowProblem, shortlist, hoursChange } from '@/lib/shiftRequests'
@@ -43,6 +44,15 @@ export default function ShiftRequestDialog({
     const nameOf = id => employees.find(e => e.id === id)?.full_name || 'Somebody'
     const colourOf = id => employees.find(e => e.id === id)?.position_colour || NO_COLOUR
     const hoursOn = d => hoursForDate(openingHours, (dayNotes || []).find(n => n.note_date === d), d)
+    // A shift whose start or end sits on a day's different opening or closing
+    // time is said so beside its hours, since asking somebody to cover it is
+    // worth a second look. The same test as My week, so a lunch shift on a day
+    // that only closes early is plain in both.
+    const changedOn = shift => {
+        const d = shift.shift_date
+        const t = shiftTouchesChange(shift, dayHoursChange(openingHours, (dayNotes || []).find(n => n.note_date === d), d))
+        return t.opening || t.closing
+    }
 
     const giveWindow = giveShift
         ? windowOf(giveShift, givePart ? giveFrom : null, givePart ? giveTo : null)
@@ -154,9 +164,20 @@ export default function ShiftRequestDialog({
         )
     }
 
-    const shiftLine = shift =>
-        `${dayLabel(shift.shift_date)}, `
-        + `${shortTime(shift.starts_at)} to ${endLabel(shift, hoursOn(shift.shift_date))}`
+    const shiftLine = shift => {
+        const words = `${dayLabel(shift.shift_date)}, `
+            + `${shortTime(shift.starts_at)} to ${endLabel(shift, hoursOn(shift.shift_date))}`
+        if (!changedOn(shift)) return words
+        return (
+            <>
+                {words}{' '}
+                <span className={`inline-flex items-center gap-1 ${changedHours.ink}`}>
+                    <ChangedHoursMark decorative />
+                    different hours this day
+                </span>
+            </>
+        )
+    }
 
     return (
         <Modal
@@ -210,6 +231,7 @@ export default function ShiftRequestDialog({
                             chosen={toEmployeeId}
                             onPick={pickWho}
                             hoursOn={hoursOn}
+                            changedOn={changedOn}
                             colourOf={colourOf}
                         />
                         <Group
@@ -219,6 +241,7 @@ export default function ShiftRequestDialog({
                             chosen={toEmployeeId}
                             onPick={pickWho}
                             hoursOn={hoursOn}
+                            changedOn={changedOn}
                             colourOf={colourOf}
                         />
                         <Group
@@ -228,6 +251,7 @@ export default function ShiftRequestDialog({
                             chosen={toEmployeeId}
                             onPick={pickWho}
                             hoursOn={hoursOn}
+                            changedOn={changedOn}
                             colourOf={colourOf}
                             shut
                         />
@@ -369,7 +393,7 @@ export default function ShiftRequestDialog({
 // The three groups are separated and labelled rather than sorted into one list,
 // because which group somebody is in is the answer. A name on its own does not
 // tell you that Ben is coming in anyway and Cara is not.
-function Group({ title, hint, entries, chosen, onPick, hoursOn, colourOf, shut = false }) {
+function Group({ title, hint, entries, chosen, onPick, hoursOn, changedOn, colourOf, shut = false }) {
     if (!entries?.length) return null
 
     return (
@@ -405,6 +429,7 @@ function Group({ title, hint, entries, chosen, onPick, hoursOn, colourOf, shut =
                                     ? 'Not working'
                                     : entry.shifts.map(s => (
                                         <span key={s.id} className="block">
+                                            {changedOn(s) && <><ChangedHoursMark className={changedHours.ink} />{' '}</>}
                                             {shortTime(s.starts_at)} to {endLabel(s, hoursOn(s.shift_date))}
                                         </span>
                                     ))}

@@ -4,13 +4,14 @@ import { useAuth } from '@/context/auth'
 import { friendlyError } from '@/lib/errors'
 import { todayISO, weekStartOf, weekDates, addDays, shortDate, fullDate, DAY_NAMES, dayName } from '@/lib/dates'
 import { bankHolidayFor, BANK_HOLIDAY_INK, BANK_HOLIDAY_WASH } from '@/lib/bankHolidays'
-import { card, cardEdge, badge, rowButton, segmentTrack, segmentButton } from '@/lib/controlStyles'
+import { card, cardEdge, badge, rowButton, segmentTrack, segmentButton, changedHours } from '@/lib/controlStyles'
 import JumpButton from '@/components/ui/JumpButton'
 import ErrorBanner from '@/components/ui/ErrorBanner'
 import Notice from '@/components/ui/Notice'
 import PageHeader from '@/components/ui/PageHeader'
 import {
     hoursForDate, isClosedWeekday, endLabel, shortTime, breakLabel, fmtHours, shiftHours, weekRows, toTime, staffWeekRange,
+    hoursChange, shiftTouchesChange, shiftChangeNote,
 } from '@/lib/roster'
 import { weekSpan, freeEnds, dayShape } from '@/lib/presence'
 import { wholeDayOn } from '@/lib/absences'
@@ -29,6 +30,7 @@ import DiaryEntryModal from '@/components/diary/DiaryEntryModal'
 import { calendarItems, itemsByDate, showsOnRoster, atRestaurant } from '@/lib/diary'
 import { rosterNearby, NEARBY_FAILED, STAFF_PAIRING_COLUMNS } from '@/lib/nearby'
 import PresenceGrid from '@/components/roster/PresenceGrid'
+import ChangedHoursMark from '@/components/roster/ChangedHoursMark'
 import ShiftRequestDialog from '@/components/roster/ShiftRequestDialog'
 import TimeOffRequestDialog from '@/components/roster/TimeOffRequestDialog'
 import TimeOffCard from '@/components/roster/TimeOffCard'
@@ -366,6 +368,8 @@ export default function MyShiftsPage() {
     const mateOf = id => colleagues.find(c => c.id === id) || null
     const nameOf = id => mateOf(id)?.full_name || 'Somebody'
     const colourOf = id => mateOf(id)?.position_colour || NO_COLOUR
+    // How the day's hours differ from the weekday's own, for the violet mark.
+    const changeOn = d => hoursChange(openingHours, noteFor(d), d)
     // Shut by a note, or a weekday marked closed every week that nothing has
     // opened for.
     const closedOn = d => !!noteFor(d)?.is_closed || (!hoursOn(d) && isClosedWeekday(openingHours, d))
@@ -640,6 +644,7 @@ export default function MyShiftsPage() {
                             nameOf={nameOf}
                             shiftById={shiftById}
                             hoursOn={hoursOn}
+                            changeOn={changeOn}
                             saving={saving}
                             dates={dates}
                             onAnswer={waitingOn(r, me.id, false) === 'answer' ? answer : null}
@@ -658,6 +663,7 @@ export default function MyShiftsPage() {
                     othersOn={othersOn}
                     noteFor={noteFor}
                     hoursOn={hoursOn}
+                    changeOn={changeOn}
                     closedOn={closedOn}
                     nameOf={nameOf}
                     colourOf={colourOf}
@@ -711,6 +717,8 @@ export default function MyShiftsPage() {
                                 today={today}
                                 isAway={awayOn}
                                 isClosed={closedOn}
+                                changeOn={changeOn}
+                                hoursOn={hoursOn}
                                 selected={picked}
                                 onSelect={(employeeId, date) => setPicked(
                                     picked?.employeeId === employeeId && picked?.date === date
@@ -730,6 +738,7 @@ export default function MyShiftsPage() {
                                 nameOf={nameOf}
                                 colourOf={colourOf}
                                 hoursOn={hoursOn}
+                                changeOn={changeOn}
                                 closedOn={closedOn}
                                 awayOn={awayOn}
                                 onOpenShift={openShift}
@@ -819,13 +828,14 @@ export default function MyShiftsPage() {
 // there is nothing here a wide screen does differently. The one view that is
 // the same shape everywhere.
 function MyWeek({
-    dates, today, mineOn, othersOn, noteFor, hoursOn, closedOn, nameOf, colourOf, onOpenShift, asksOn,
+    dates, today, mineOn, othersOn, noteFor, hoursOn, changeOn, closedOn, nameOf, colourOf, onOpenShift, asksOn,
 }) {
     return (
         <div className="space-y-3">
             {dates.map((d, i) => {
                 const note = noteFor(d)
                 const hours = hoursOn(d)
+                const change = changeOn(d)
                 const working = mineOn(d)
                 const others = othersOn(d)
                 const isToday = d === today
@@ -858,13 +868,7 @@ function MyWeek({
                                     </span>
                                 )}
                             </span>
-                            <span className="text-xs text-muted">
-                                {closedOn(d)
-                                    ? 'Restaurant closed'
-                                    : hours
-                                        ? `Open ${hours.open} to ${hours.close}`
-                                        : ''}
-                            </span>
+                            <DayHours hours={hours} change={change} closed={closedOn(d)} />
                         </div>
 
                         <div className="px-4 py-3">
@@ -873,7 +877,7 @@ function MyWeek({
                             ) : working.map(s => (
                                 <div key={s.id} className="mb-2 last:mb-0">
                                     <p className="text-lg font-bold text-gray-900">
-                                        {shortTime(s.starts_at)} to {endLabel(s, hours)}
+                                        <ShiftTimes shift={s} hours={hours} touched={shiftTouchesChange(s, change)} />
                                     </p>
                                     <p className="text-xs text-muted">
                                         {fmtHours(shiftHours(s))} hours · {breakLabel(s.break_minutes)}
@@ -882,6 +886,7 @@ function MyWeek({
                                         carries. Only ever their own: the
                                         view gives nobody a colleague's. */}
                                     {s.note && <p className="text-xs text-gray-600 mt-1">{s.note}</p>}
+                                    <ChangeNote change={change} shift={s} />
                                     {/* On the shift rather than on a page of
                                         its own, because this is where somebody
                                         is standing when they realise they
@@ -928,7 +933,7 @@ function MyWeek({
                                                 />
                                                 {nameOf(s.employee_id)}
                                                 <span className="text-muted">
-                                                    {shortTime(s.starts_at)} to {endLabel(s, hours)}
+                                                    <ShiftTimes shift={s} hours={hours} touched={shiftTouchesChange(s, change)} />
                                                 </span>
                                             </button>
                                         ))}
@@ -943,6 +948,53 @@ function MyWeek({
     )
 }
 
+// A day with a different opening or closing time. A closed day is not one:
+// it is red already and gets no violet.
+const isChanged = change => Boolean(change && !change.closed && (change.opening || change.closing))
+
+// The day's hours, in ink so it reads at a glance. On a day with different
+// hours it goes violet with the diamond, and a closed day is red. The words
+// never say what the hours normally are. The text sits in its own element, so
+// a plain day is exactly "Open 09:00 to 21:00".
+function DayHours({ hours, change, closed }) {
+    if (closed) return <span className="text-sm font-semibold text-red-700">Restaurant closed</span>
+    if (!hours) return null
+    const text = `Open ${hours.open} to ${hours.close}`
+    if (!isChanged(change)) return <span className="text-sm font-semibold text-gray-900">{text}</span>
+    return (
+        <span className={`inline-flex items-center gap-1.5 text-sm font-semibold ${changedHours.ink}`}>
+            <ChangedHoursMark decorative />
+            <span>{text}</span>
+            <span className="sr-only">Different hours this day</span>
+        </span>
+    )
+}
+
+// A shift's times. The end that sits on the changed time is violet with the
+// diamond, in place of nothing: the amber marks belong to the manager's roster.
+// Untouched, it is the plain text, so nothing else about the line moves.
+function ShiftTimes({ shift, hours, touched }) {
+    const start = shortTime(shift.starts_at)
+    const end = endLabel(shift, hours)
+    if (!touched?.opening && !touched?.closing) return `${start} to ${end}`
+    const mark = (on, text) => (on
+        ? <span className={changedHours.mark}><ChangedHoursMark className="mr-0.5" />{text}</span>
+        : text)
+    return <>{mark(touched.opening, start)} to {mark(touched.closing, end)}</>
+}
+
+// The reminder under somebody's own shift, only when it sits on the changed
+// time. The wording is shared with the other places that say it.
+function ChangeNote({ change, shift }) {
+    const words = shiftChangeNote(change, shiftTouchesChange(shift, change))
+    if (!words) return null
+    return (
+        <p className={`text-xs font-semibold rounded border px-2 py-1 mt-1.5 break-words ${changedHours.note}`}>
+            {words}
+        </p>
+    )
+}
+
 // What one square on the grid actually says.
 //
 // The grid is a shape and this is the sentence. It gives the exact times, says
@@ -950,11 +1002,12 @@ function MyWeek({
 // is the list you are really after: the square you tapped told you Majo finishes
 // at three, and this tells you who else does.
 function DayCard({
-    picked, dates, shifts, meId, span, nameOf, colourOf, hoursOn, closedOn, awayOn,
+    picked, dates, shifts, meId, span, nameOf, colourOf, hoursOn, changeOn, closedOn, awayOn,
     onOpenShift, asksOn,
 }) {
     const { employeeId, date } = picked
     const hours = hoursOn(date)
+    const change = changeOn(date)
     const theirs = shifts.filter(s => s.employee_id === employeeId && s.shift_date === date)
     const rest = shifts.filter(s => s.employee_id !== employeeId && s.shift_date === date)
     const shape = dayShape(theirs, span)
@@ -969,6 +1022,12 @@ function DayCard({
                     {' '}on {DAY_NAMES[dates.indexOf(date)]} {fullDate(date)}
                 </span>
             </p>
+            {/* A closed day says so in the sentence below, once. */}
+            {!closedOn(date) && (
+                <div className="mt-0.5">
+                    <DayHours hours={hours} change={change} />
+                </div>
+            )}
 
             {/* Shut, but somebody is rostered anyway: say so above their
                 shifts rather than hiding them, the same as the week view. */}
@@ -984,12 +1043,18 @@ function DayCard({
             )) : (
                 <>
                     {theirs.map(s => (
-                        <p key={s.id} className="text-lg font-bold text-gray-900 mt-1">
-                            {shortTime(s.starts_at)} to {endLabel(s, hours)}
-                            <span className="text-xs font-normal text-muted ml-2">
-                                {fmtHours(shiftHours(s))} hours · {breakLabel(s.break_minutes)}
-                            </span>
-                        </p>
+                        <div key={s.id} className="mt-1">
+                            <p className="text-lg font-bold text-gray-900">
+                                <ShiftTimes shift={s} hours={hours} touched={shiftTouchesChange(s, change)} />
+                                <span className="text-xs font-normal text-muted ml-2 inline-block whitespace-nowrap">
+                                    {fmtHours(shiftHours(s))} hours · {breakLabel(s.break_minutes)}
+                                </span>
+                            </p>
+                            {/* Only on your own. Somebody else's shift is
+                                theirs to check, and the mark on its time is
+                                the whole of what you need to know. */}
+                            {isMe && <ChangeNote change={change} shift={s} />}
+                        </div>
                     ))}
                     {/* The half day, said out loud. It is the whole reason for
                         looking at somebody else's square. */}
@@ -1038,7 +1103,7 @@ function DayCard({
                                     {s.employee_id === meId ? 'You' : nameOf(s.employee_id)}
                                 </span>
                                 <span className="text-muted ml-auto">
-                                    {shortTime(s.starts_at)} to {endLabel(s, hours)}
+                                    <ShiftTimes shift={s} hours={hours} touched={shiftTouchesChange(s, change)} />
                                 </span>
                             </p>
                         ))}
@@ -1055,7 +1120,7 @@ function DayCard({
 // Two lines, because a request has two halves and either can be empty. The
 // second line is missing on a plain cover, which is exactly what a plain cover
 // is, and there was no need to invent a word for it.
-function RequestCard({ request, meId, nameOf, shiftById, hoursOn, dates, saving, onAnswer, onWithdraw, onGoToWeek }) {
+function RequestCard({ request, meId, nameOf, shiftById, hoursOn, changeOn, dates, saving, onAnswer, onWithdraw, onGoToWeek }) {
     const who = id => (id === meId ? 'You' : nameOf(id))
     const state = stateOf(request.status)
     // A card is above a week it may have nothing to do with, and the date
@@ -1073,7 +1138,8 @@ function RequestCard({ request, meId, nameOf, shiftById, hoursOn, dates, saving,
             taker: who(takerId),
             date: shift.shift_date,
             owner: who(shift.employee_id),
-            when: hoursWords(shift, from, to, hoursOn(shift.shift_date)),
+            when: hoursWords(shift, from, to, hoursOn(shift.shift_date), isChanged(changeOn(shift.shift_date))),
+            changed: isChanged(changeOn(shift.shift_date)),
             whole,
         }
     }
@@ -1105,7 +1171,7 @@ function RequestCard({ request, meId, nameOf, shiftById, hoursOn, dates, saving,
                     <span className="font-medium">{part.taker}</span>
                     {' take'}{part.taker === 'You' ? '' : 's'}{' '}
                     {DAY_NAMES[new Date(part.date + 'T00:00:00').getDay()]} {shortDate(part.date)},{' '}
-                    {part.when}
+                    {part.changed && <ChangedHoursMark decorative className={changedHours.ink} />} {part.when}
                     {!part.whole && <span className="text-muted"> (part of it)</span>}
                 </p>
             ))}

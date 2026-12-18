@@ -448,6 +448,25 @@ export function changeWords(change) {
     return words.join(', ')
 }
 
+// The sentence for somebody whose own shift sits on a changed time, the one
+// staff read under their shift and the calendar and the mail will carry too.
+//
+// touched is what shiftTouchesChange gave for that shift. Only the ends it
+// reaches are named, and the closing words say which time to check. It is empty
+// when the shift is not touched, so a lunch shift on a day that closes early
+// gets no note at all. The usual hours are never in it.
+export function shiftChangeNote(change, touched) {
+    if (!change?.hours || change.closed) return ''
+    const parts = []
+    if (touched?.opening) parts.push(`opens at ${shortTime(change.hours.open)}`)
+    if (touched?.closing) parts.push(`closes at ${shortTime(change.hours.close)}`)
+    if (parts.length === 0) return ''
+    const check = parts.length === 2
+        ? 'Check your times.'
+        : touched.opening ? 'Check your starting time.' : 'Check your finishing time.'
+    return `Different hours this day: the restaurant ${parts.join(' and ')}. ${check}`
+}
+
 // The stretch of the day the timeline draws.
 //
 // The store's hours with a few hours either side, three by default, which is

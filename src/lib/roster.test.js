@@ -4,7 +4,7 @@ import {
     endLabel, shiftsOverlap, findOverlaps, totals, publishState, fmtHours, hoursForDate,
     timelineRange, staffAt, staffPerSlot, weekRows, dayTotals, tint, DEFAULT_BREAK_RULES,
     hourLabelStep, dayBreakLabels, endMinutes, closeMinutes, STAFF_WEEKS, staffWeekRange, publishQuestion,
-    hoursChange, shiftTouchesChange, changeWords, isClosedWeekday, openingHoursComplete,
+    hoursChange, shiftTouchesChange, changeWords, shiftChangeNote, isClosedWeekday, openingHoursComplete,
 } from '@/lib/roster'
 
 const shift = (starts_at, ends_at, extra = {}) => ({
@@ -936,5 +936,32 @@ describe('publishQuestion', () => {
         expect(q.tone).toBe('danger')
         expect(q.dangerNote).toBe('2 people are double booked. Check this before publishing.')
         expect(q.confirmLabel).toBe('Publish the week')
+    })
+})
+
+describe('shiftChangeNote', () => {
+    const week = Object.fromEntries(['0', '1', '2', '3', '4', '5', '6'].map(d => [d, { open: '12:00', close: '23:00' }]))
+    const monday = '2026-08-24'
+    const note = (dayNote, s) => {
+        const change = hoursChange(week, dayNote, monday)
+        return shiftChangeNote(change, shiftTouchesChange(s, change))
+    }
+
+    it('names the end that is touched and what to check', () => {
+        expect(note({ opens_at: '12:00', closes_at: '17:00' }, shift('12:00', '18:00')))
+            .toBe('Different hours this day: the restaurant closes at 17:00. Check your finishing time.')
+        expect(note({ opens_at: '10:00', closes_at: '23:00' }, shift('09:00', '15:00')))
+            .toBe('Different hours this day: the restaurant opens at 10:00. Check your starting time.')
+    })
+
+    it('names both ends and never the usual hours', () => {
+        const words = note({ opens_at: '10:00', closes_at: '17:00' }, shift('09:00', '18:00'))
+        expect(words).toBe('Different hours this day: the restaurant opens at 10:00 and closes at 17:00. Check your times.')
+        expect(words).not.toContain('usual')
+    })
+
+    it('is empty for a shift that is not touched, and on a closed day', () => {
+        expect(note({ opens_at: '12:00', closes_at: '17:00' }, shift('11:30', '16:00'))).toBe('')
+        expect(note({ is_closed: true }, shift('12:00', '18:00'))).toBe('')
     })
 })

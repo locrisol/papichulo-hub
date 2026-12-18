@@ -445,3 +445,76 @@ describe('the day card on a weekday closed every week', () => {
         expect(screen.queryByText('Not working. Free all day.')).not.toBeInTheDocument()
     })
 })
+
+// A day that opens or closes at a different time is marked in violet with a
+// diamond, and the person whose own shift sits on the changed end is reminded
+// to check it. The words never say what the normal hours are.
+describe('a day with different hours', () => {
+    const monday = addDays(weekStartOf(todayISO()), 1)
+    const base = {
+        restaurant_id: 'r1', shift_date: monday, break_minutes: 0, note: null, published_at: '2026-09-01T10:00:00Z',
+    }
+    const lateShift = { ...base, id: 's1', employee_id: 'e1', starts_at: '12:00:00', ends_at: '21:00:00' }
+    const lunchShift = { ...base, id: 's2', employee_id: 'e1', starts_at: '11:00:00', ends_at: '15:00:00' }
+    const benShift = { ...base, id: 's3', employee_id: 'e2', starts_at: '12:00:00', ends_at: '21:00:00' }
+    const closesEarly = { id: 'n1', restaurant_id: 'r1', note_date: monday, opens_at: '09:00:00', closes_at: '17:00:00' }
+
+    function render(rosterShifts) {
+        tables({ day_notes: { data: [closesEarly], error: null } })
+        const plain = db.from
+        db.from = vi.fn(table => (table === 'roster_published' ? filtered(rosterShifts) : plain(table)))
+        return renderWithRouter(<MyShiftsPage />)
+    }
+
+    it('shows the day violet with the diamond, and the plain days as they were', async () => {
+        render([lateShift])
+        const line = await screen.findByText('Open 09:00 to 17:00')
+        expect(line.parentElement.querySelector('[data-changed-hours-mark]')).not.toBeNull()
+        expect(line.parentElement.className).toContain('text-[#6D28D9]')
+        // The other six days, the plain line with no diamond.
+        const plain = screen.getAllByText('Open 09:00 to 21:00')
+        expect(plain).toHaveLength(6)
+        expect(plain[0].querySelector('[data-changed-hours-mark]')).toBeNull()
+    })
+
+    it('marks the touched end of the shift and says which time to check', async () => {
+        render([lateShift])
+        expect(await screen.findByText(
+            'Different hours this day: the restaurant closes at 17:00. Check your finishing time.',
+        )).toBeInTheDocument()
+        const end = screen.getByText('Closing').closest('span')
+        expect(end.querySelector('[data-changed-hours-mark]')).not.toBeNull()
+        // The start was not touched, so the closing end carries the only mark.
+        expect(end.parentElement.querySelectorAll('[data-changed-hours-mark]')).toHaveLength(1)
+        expect(screen.queryByText('Check your starting time.', { exact: false })).toBeNull()
+    })
+
+    it('gives a shift that ends before the changed time no note', async () => {
+        render([lunchShift])
+        expect(await screen.findByText('11:00 to 15:00')).toBeInTheDocument()
+        expect(screen.queryByText(/Check your/)).toBeNull()
+    })
+
+    it('shows the day hours on the Everyone view too, with the mark on the touched end', async () => {
+        render([lateShift, benShift])
+        fireEvent.click(await screen.findByRole('button', { name: 'Everyone' }))
+        expect(await screen.findByText('Mon 09:00 to 17:00')).toBeInTheDocument()
+        expect(screen.getByText('Tue 09:00 to 21:00')).toBeInTheDocument()
+        fireEvent.click(await screen.findByRole('button', { name: `Ben Test, ${fullDate(monday)}` }))
+        const hours = await screen.findAllByText('Open 09:00 to 17:00')
+        const card = hours.at(-1).closest('.p-4')
+        // Somebody else's shift is marked but gets no note of its own.
+        // Both shifts here end at 21:00, after the 17:00 close, so both are marked.
+        const ends = within(card).getAllByText('Closing')
+        expect(ends).toHaveLength(2)
+        for (const end of ends) expect(end.querySelector('[data-changed-hours-mark]')).not.toBeNull()
+        expect(within(card).queryByText(/Check your/)).toBeNull()
+    })
+
+    it('never prints the normal hours anywhere', async () => {
+        const { container } = render([lateShift])
+        await screen.findByText('Open 09:00 to 17:00')
+        expect(container.textContent.toLowerCase()).not.toContain('usual')
+        expect(container.textContent).not.toMatch(/not 21:00/)
+    })
+})
