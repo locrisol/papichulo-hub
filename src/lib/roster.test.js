@@ -4,6 +4,7 @@ import {
     endLabel, shiftsOverlap, findOverlaps, totals, publishState, fmtHours, hoursForDate,
     timelineRange, staffAt, staffPerSlot, weekRows, dayTotals, tint, DEFAULT_BREAK_RULES,
     hourLabelStep, dayBreakLabels, endMinutes, closeMinutes, STAFF_WEEKS, staffWeekRange, publishQuestion,
+    hoursChange, shiftTouchesChange, changeWords,
 } from '@/lib/roster'
 
 const shift = (starts_at, ends_at, extra = {}) => ({
@@ -471,6 +472,144 @@ describe('hoursForDate', () => {
         it('is still nothing at all when the day is closed', () => {
             expect(hoursForDate(october, { is_closed: true }, '2026-10-26')).toBe(null)
         })
+    })
+})
+
+describe('hoursChange', () => {
+    const week = {
+        1: { open: '12:00', close: '23:00' },
+        bh: { open: '12:00', close: '18:00' },
+    }
+    const monday = '2026-08-24'
+
+    it('says nothing on an ordinary day', () => {
+        const change = hoursChange(week, null, monday)
+        expect(change.opening).toBe(null)
+        expect(change.closing).toBe(null)
+        expect(change.closed).toBe(false)
+        expect(changeWords(change)).toBe('')
+    })
+
+    it('marks an earlier close', () => {
+        const change = hoursChange(week, { opens_at: '12:00', closes_at: '17:00' }, monday)
+        expect(change).toEqual({
+            hours: { open: '12:00', close: '17:00' }, usual: { open: '12:00', close: '23:00' },
+            opening: null, closing: 'earlier', closed: false,
+        })
+        expect(changeWords(change)).toBe('closes 17:00')
+    })
+
+    it('marks a later open and an earlier open', () => {
+        expect(hoursChange(week, { opens_at: '14:00', closes_at: '23:00' }, monday).opening).toBe('later')
+        const earlier = hoursChange(week, { opens_at: '10:00', closes_at: '23:00' }, monday)
+        expect(earlier.opening).toBe('earlier')
+        expect(changeWords(earlier)).toBe('opens 10:00')
+    })
+
+    it('marks both ends', () => {
+        const change = hoursChange(week, { opens_at: '10:00:00', closes_at: '17:00:00' }, monday)
+        expect(change.opening).toBe('earlier')
+        expect(change.closing).toBe('earlier')
+        expect(changeWords(change)).toBe('opens 10:00, closes 17:00')
+    })
+
+    it('reads a close past midnight as later', () => {
+        const change = hoursChange(week, { opens_at: '12:00', closes_at: '01:00' }, monday)
+        expect(change.closing).toBe('later')
+        expect(changeWords(change)).toBe('closes 01:00')
+    })
+
+    it('marks a closed day', () => {
+        const change = hoursChange(week, { is_closed: true }, monday)
+        expect(change.closed).toBe(true)
+        expect(change.hours).toBe(null)
+        expect(change.opening).toBe(null)
+        expect(change.closing).toBe(null)
+        expect(changeWords(change)).toBe('')
+    })
+
+    it('marks a bank holiday on hours that differ from the weekday', () => {
+        const change = hoursChange(week, { is_bank_holiday: true }, monday)
+        expect(change.closing).toBe('earlier')
+        expect(change.opening).toBe(null)
+    })
+
+    // A real public holiday with no note at all. The usual must still be the
+    // Monday's own hours, not the bank holiday hours the day is running on.
+    it('marks an unticked public holiday on its bank holiday hours', () => {
+        const change = hoursChange(week, null, '2026-10-26')
+        expect(change.usual).toEqual({ open: '12:00', close: '23:00' })
+        expect(change.closing).toBe('earlier')
+        expect(changeWords(change)).toBe('closes 18:00')
+    })
+
+    it('does not mark a bank holiday on the same hours as the weekday', () => {
+        const same = { ...week, bh: { open: '12:00', close: '23:00' } }
+        const change = hoursChange(same, null, '2026-10-26')
+        expect(change.opening).toBe(null)
+        expect(change.closing).toBe(null)
+    })
+
+    it('marks nothing when the weekday has no hours set', () => {
+        const change = hoursChange({}, { opens_at: '10:00', closes_at: '17:00' }, monday)
+        expect(change.usual).toBe(null)
+        expect(change.opening).toBe(null)
+        expect(change.closing).toBe(null)
+        expect(shiftTouchesChange(shift('10:00:00', '17:00:00'), change)).toEqual({ opening: false, closing: false })
+    })
+})
+
+describe('shiftTouchesChange', () => {
+    const week = { 1: { open: '12:00', close: '23:00' } }
+    const monday = '2026-08-24'
+    const earlyClose = hoursChange(week, { opens_at: '12:00', closes_at: '17:00' }, monday)
+    const earlyOpen = hoursChange(week, { opens_at: '10:00', closes_at: '23:00' }, monday)
+
+    it('touches the closing end of a shift ending exactly at the new close', () => {
+        expect(shiftTouchesChange(shift('12:00:00', '17:00:00'), earlyClose).closing).toBe(true)
+    })
+
+    it('leaves a shift ending a minute before the new close alone', () => {
+        expect(shiftTouchesChange(shift('12:00:00', '16:59:00'), earlyClose).closing).toBe(false)
+    })
+
+    it('touches a shift that runs on to the usual close', () => {
+        expect(shiftTouchesChange(shift('12:00:00', '20:00:00'), earlyClose).closing).toBe(true)
+    })
+
+    it('never marks an opening end when only the close changed', () => {
+        expect(shiftTouchesChange(shift('09:00:00', '17:00:00'), earlyClose).opening).toBe(false)
+    })
+
+    it('touches a shift starting exactly at the usual open on an earlier open day', () => {
+        expect(shiftTouchesChange(shift('12:00:00', '20:00:00'), earlyOpen).opening).toBe(true)
+    })
+
+    it('leaves a shift starting after the usual open alone', () => {
+        expect(shiftTouchesChange(shift('12:30:00', '20:00:00'), earlyOpen).opening).toBe(false)
+    })
+
+    it('touches a shift starting before the usual open', () => {
+        expect(shiftTouchesChange(shift('09:30:00', '17:00:00'), earlyOpen).opening).toBe(true)
+    })
+
+    // A later open: the band runs to the new open, so the person who would
+    // usually be opening at 12:00 and somebody in at 13:00 are both reminded.
+    it('touches a shift starting before the new open on a later open day', () => {
+        const lateOpen = hoursChange(week, { opens_at: '14:00', closes_at: '23:00' }, monday)
+        expect(shiftTouchesChange(shift('13:00:00', '20:00:00'), lateOpen).opening).toBe(true)
+        expect(shiftTouchesChange(shift('14:00:00', '20:00:00'), lateOpen).opening).toBe(true)
+        expect(shiftTouchesChange(shift('14:30:00', '20:00:00'), lateOpen).opening).toBe(false)
+    })
+
+    it('never marks a closing end when only the open changed', () => {
+        expect(shiftTouchesChange(shift('10:00:00', '23:00:00'), earlyOpen).closing).toBe(false)
+    })
+
+    it('reads a shift ending after midnight on a day closing later than usual', () => {
+        const late = hoursChange(week, { opens_at: '12:00', closes_at: '01:00' }, monday)
+        expect(shiftTouchesChange(shift('17:00:00', '00:30:00'), late).closing).toBe(true)
+        expect(shiftTouchesChange(shift('12:00:00', '22:00:00'), late).closing).toBe(false)
     })
 })
 

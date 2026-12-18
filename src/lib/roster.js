@@ -334,6 +334,73 @@ export function hoursForDate(openingHours, dayNote, date) {
     return hoursForDay(openingHours, date)
 }
 
+// How a day's hours differ from the weekday's own.
+//
+// The comparison is always against the plain weekday hours and never the bank
+// holiday ones, so a bank holiday opening at 12:00 on a Monday that usually
+// opens at 09:00 counts as a change. That is the thing staff need to be told.
+// A bank holiday whose hours happen to match the weekday changes nothing.
+//
+// opening and closing say which way each end moved, 'earlier' or 'later', or
+// null when it did not. A close is read as the night it belongs to, so a store
+// shutting at 01:00 instead of 23:00 is later and not twenty two hours earlier.
+// Nothing is flagged when either set of hours is missing, because with nothing
+// to compare against there is no change to point at.
+//
+// The calendar feed and the swap mails each carry a copy, in
+// roster-calendar/ics.js and roster-email/hours.js, and a test in ics.test.js
+// runs all three.
+export function hoursChange(openingHours, dayNote, date) {
+    const usual = hoursForDay(openingHours, date)
+    if (dayNote?.is_closed) {
+        return { hours: null, usual, opening: null, closing: null, closed: true }
+    }
+
+    const hours = hoursForDate(openingHours, dayNote, date)
+    const none = { hours, usual, opening: null, closing: null, closed: false }
+    if (!hours || !usual) return none
+
+    const opensDiff = toMinutes(hours.open) - toMinutes(usual.open)
+    const closesDiff = closeMinutes(hours) - closeMinutes(usual)
+    return {
+        ...none,
+        opening: opensDiff < 0 ? 'earlier' : opensDiff > 0 ? 'later' : null,
+        closing: closesDiff < 0 ? 'earlier' : closesDiff > 0 ? 'later' : null,
+    }
+}
+
+// Which ends of a shift sit on a changed time.
+//
+// Only the shift that actually opens or closes is worth a note, and "actually"
+// is read from both sets of hours: a shift counts as opening when it starts at
+// or before the later of the two opens, since that is the one who would have
+// been let in on either set of hours. The same goes for closing against the
+// earlier of the two closes. A lunch shift on a day that only closes early is
+// left alone.
+export function shiftTouchesChange(shift, change) {
+    const none = { opening: false, closing: false }
+    if (!change?.hours || !change?.usual) return none
+    return {
+        opening: Boolean(change.opening)
+            && toMinutes(shift.starts_at) <= Math.max(toMinutes(change.hours.open), toMinutes(change.usual.open)),
+        closing: Boolean(change.closing)
+            && endMinutes(shift) >= Math.min(closeMinutes(change.hours), closeMinutes(change.usual)),
+    }
+}
+
+// The changed ends in a few words, for a line on the roster or in a mail. The
+// usual hours are left out on purpose, the new time is all anybody needs.
+export function changeWords(change) {
+    // A closed day is already red everywhere and gets no violet mark, so it has
+    // no words either. A caller that shows words whenever there are some would
+    // otherwise print "Work (closed)" on a shift left on a closed day.
+    if (change?.closed) return ''
+    const words = []
+    if (change?.opening && change.hours) words.push(`opens ${shortTime(change.hours.open)}`)
+    if (change?.closing && change.hours) words.push(`closes ${shortTime(change.hours.close)}`)
+    return words.join(', ')
+}
+
 // The stretch of the day the timeline draws.
 //
 // The store's hours with a few hours either side, three by default, which is

@@ -3,11 +3,16 @@ import { readFileSync } from 'node:fs'
 import {
     foldLine, escapeIcs, stamp, nextDay, eventTimes, buildIcs, asPublished, publishedFor,
     hoursForDate as feedHours, closesStore, TZID,
+    hoursChange as feedChange, shiftTouchesChange as feedTouches, changeWords as feedWords,
     bankHolidays as feedBankHolidays, bankHolidayOn as feedBankHolidayOn,
 } from '../../supabase/functions/roster-calendar/ics'
-import { hoursForDate as appHours, shiftEdges } from '@/lib/roster'
+import {
+    hoursForDate as appHours, shiftEdges, hoursChange as appChange,
+    shiftTouchesChange as appTouches, changeWords as appWords,
+} from '@/lib/roster'
 import {
     hoursForDate as mailHours, closesStore as mailClosesStore,
+    hoursChange as mailChange, shiftTouchesChange as mailTouches, changeWords as mailWords,
     bankHolidays as mailBankHolidays, bankHolidayOn as mailBankHolidayOn,
 } from '../../supabase/functions/roster-email/hours'
 import { bankHolidays as appBankHolidays } from '@/lib/bankHolidays'
@@ -300,8 +305,8 @@ describe('closesStore', () => {
 // a finishing time in somebody's diary or inbox that the roster deliberately
 // hides. Each function deploys only its own folder, so each carries a copy.
 const COPIES = [
-    ['the calendar feed', { closes: closesStore, hours: feedHours, holidays: feedBankHolidays, on: feedBankHolidayOn }],
-    ['the swap mails', { closes: mailClosesStore, hours: mailHours, holidays: mailBankHolidays, on: mailBankHolidayOn }],
+    ['the calendar feed', { closes: closesStore, hours: feedHours, change: feedChange, touches: feedTouches, words: feedWords, holidays: feedBankHolidays, on: feedBankHolidayOn }],
+    ['the swap mails', { closes: mailClosesStore, hours: mailHours, change: mailChange, touches: mailTouches, words: mailWords, holidays: mailBankHolidays, on: mailBankHolidayOn }],
 ]
 
 describe('every copy of the closing rule agrees with the app', () => {
@@ -365,6 +370,53 @@ describe('every copy of the opening hours rule agrees with the app', () => {
         for (const [name, hours, note, date] of cases) {
             it(`${copy}, ${name}`, () => {
                 expect(copyHours(hours, note, date)).toEqual(appHours(hours, note, date))
+            })
+        }
+    }
+})
+
+// The changed hours note is decided three times too: the app marks the roster,
+// the feed words the calendar event and the mails word the swap. Each copy has
+// to give the same change, the same touched ends and the same words.
+describe('every copy of the changed hours rule agrees with the app', () => {
+    const week = {
+        1: { open: '12:00', close: '23:00' },
+        5: { open: '12:00', close: '23:00' },
+        bh: { open: '12:00', close: '18:00' },
+    }
+    const same = { 1: { open: '12:00', close: '23:00' }, bh: { open: '12:00', close: '23:00' } }
+
+    const cases = [
+        ['an ordinary day', week, null, '2026-08-24'],
+        ['an earlier close', week, { opens_at: '12:00', closes_at: '17:00' }, '2026-08-24'],
+        ['an earlier open', week, { opens_at: '10:00', closes_at: '23:00' }, '2026-08-24'],
+        ['a later open', week, { opens_at: '14:00', closes_at: '23:00' }, '2026-08-24'],
+        ['both ends', week, { opens_at: '10:00:00', closes_at: '17:00:00' }, '2026-08-24'],
+        ['a close past midnight', week, { opens_at: '12:00', closes_at: '01:00' }, '2026-08-24'],
+        ['a closed day', week, { is_closed: true }, '2026-08-24'],
+        ['a ticked bank holiday on other hours', week, { is_bank_holiday: true }, '2026-08-24'],
+        ['a public holiday nobody ticked', week, null, '2026-10-26'],
+        ['a bank holiday on the weekday hours', same, null, '2026-10-26'],
+        ['no hours at all', null, null, '2026-08-24'],
+        ['a weekday with no hours', week, { opens_at: '10:00', closes_at: '17:00' }, '2026-08-25'],
+    ]
+    const shifts = [
+        ['09:30:00', '17:00:00'], ['10:00:00', '16:59:00'], ['12:00:00', '17:00:00'],
+        ['12:00:00', '20:00:00'], ['12:30:00', '20:00:00'], ['17:00:00', '00:00:00'],
+        ['17:00:00', '00:30:00'], ['12:00:00', '22:00:00'],
+    ]
+
+    for (const [copy, { change, touches, words }] of COPIES) {
+        for (const [name, hours, note, date] of cases) {
+            it(`${copy}, ${name}`, () => {
+                const expected = appChange(hours, note, date)
+                const got = change(hours, note, date)
+                expect(got).toEqual(expected)
+                expect(words(got)).toBe(appWords(expected))
+                for (const [starts_at, ends_at] of shifts) {
+                    expect(touches({ starts_at, ends_at }, got))
+                        .toEqual(appTouches({ starts_at, ends_at }, expected))
+                }
             })
         }
     }
