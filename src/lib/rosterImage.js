@@ -11,6 +11,7 @@
 import { sheetLayout, wrapLines, AWAY } from '@/lib/rosterShare'
 import { kindColours } from '@/lib/diary'
 import { BANK_HOLIDAY_ON_DARK, BANK_HOLIDAY_WASH } from '@/lib/bankHolidays'
+import { CHANGED_HOURS_WASH, CHANGED_HOURS_EDGE } from '@/lib/controlStyles'
 
 const INK = '#111827'
 const MUTED = '#6b7280'
@@ -27,13 +28,20 @@ const ACCENT = '#c2410c'
 const FAINT = '#ece8e2'
 const GREEN = '#182F24'
 const CREAM = '#f7f5f0'
-const SLATE = '#e8ecef'
+// The opening hours row. A warm tint rather than the grey slate it was, so the
+// row reads as the one thing on the sheet that says when the doors are open.
+const HOURS_ROW = '#F0E8E0'
 const RED = '#b91c1c'
 // The same yellow the spreadsheet uses on an opening or a closing time.
 const YELLOW = '#fde68a'
 // The line round it, so the mark survives being printed in black and white, or
 // looked at on a screen with the brightness down in a bright kitchen.
 const YELLOW_EDGE = '#b48c14'
+// Different hours this day: the violet the screens use, and a deeper ink for
+// the words on it so they hold up in a chat that shrinks the picture.
+const VIOLET_WASH = CHANGED_HOURS_WASH
+const VIOLET_EDGE = CHANGED_HOURS_EDGE
+const VIOLET_INK = '#4c1d95'
 
 // Three device pixels to the point.
 //
@@ -179,6 +187,18 @@ export function drawWeek(canvas, table) {
         c.closePath()
     }
 
+    // A diamond drawn as a path, the one mark for different hours everywhere.
+    const diamond = (cx, cy, r, colour) => {
+        c.beginPath()
+        c.moveTo(cx, cy - r)
+        c.lineTo(cx + r, cy)
+        c.lineTo(cx, cy + r)
+        c.lineTo(cx - r, cy)
+        c.closePath()
+        c.fillStyle = colour
+        c.fill()
+    }
+
     // One card drawer for both bands. `ink` is the colour of the half that is
     // picked out; the rest is grey either way.
     const drawCards = (cards, i, bandTop, bandH, ink, edge) => {
@@ -256,35 +276,58 @@ export function drawWeek(canvas, table) {
     // is marked and it has to be measured to know how wide the highlight is.
     // Laid out from the left after working out the whole width, so the three
     // together still sit in the middle of the column.
+    //
+    // An end on a changed time is violet instead: the same box with a diamond
+    // at the left of it, so the mark is a shape and not only a colour. The
+    // diamond is drawn as a path, because a font glyph is whatever the phone
+    // decides it is.
     const marked = (shift, centreX, y) => {
+        const kindOf = (touched, edge) => (touched ? 'violet' : edge ? 'yellow' : null)
         const parts = [
-            { text: shift.start, mark: shift.opens },
-            { text: ' - ', mark: false },
-            { text: shift.end, mark: shift.closes },
+            { text: shift.start, mark: kindOf(shift.changedStart, shift.opens) },
+            { text: ' - ', mark: null },
+            { text: shift.end, mark: kindOf(shift.changedEnd, shift.closes) },
         ]
         // The room inside the mark is in the sums rather than painted over the
         // top. A shift can be marked at both ends, and a box simply drawn wider
         // than the number under it would meet the other one in the middle.
         const MARK_PAD = 4
-        const widths = parts.map(p => c.measureText(p.text).width)
-        const advances = parts.map((p, i) => widths[i] + (p.mark ? MARK_PAD * 2 : 0))
-        const total = advances.reduce((a, b) => a + b, 0)
+        const DIAMOND = 11
+        parts.forEach(p => { p.diamond = p.mark === 'violet' })
+        let widths = []
+        const advance = (p, i) => widths[i] + (p.mark ? MARK_PAD * 2 : 0) + (p.diamond ? DIAMOND : 0)
+        const sum = () => parts.reduce((t, p, i) => t + advance(p, i), 0)
+        // Two violet ends and a long word do not always fit a column. The
+        // letters get smaller rather than a diamond going: in a grey print the
+        // diamond is the only thing telling a violet box from a yellow one.
+        // The caller's font is put back afterwards for the next shift.
+        const callerFont = c.font
+        for (const size of [13, 12, 11, 10]) {
+            c.font = FONT(size, '600')
+            widths = parts.map(p => c.measureText(p.text).width)
+            if (sum() <= l.dayCol - 6) break
+        }
+        const total = sum()
 
         let x = centreX - total / 2
         c.textAlign = 'left'
         parts.forEach((p, i) => {
+            const wide = advance(p, i)
             if (p.mark) {
-                roundedPath(x, y - 9, advances[i], 18, 3)
-                c.fillStyle = YELLOW
+                roundedPath(x, y - 9, wide, 18, 3)
+                c.fillStyle = p.mark === 'violet' ? VIOLET_WASH : YELLOW
                 c.fill()
-                c.strokeStyle = YELLOW_EDGE
-                c.lineWidth = 1
+                c.strokeStyle = p.mark === 'violet' ? VIOLET_EDGE : YELLOW_EDGE
+                c.lineWidth = p.mark === 'violet' ? 1.5 : 1
                 c.stroke()
             }
-            c.fillStyle = INK
-            c.fillText(p.text, x + (p.mark ? MARK_PAD : 0), y)
-            x += advances[i]
+            const inset = p.mark ? MARK_PAD : 0
+            if (p.diamond) diamond(x + MARK_PAD + 4, y, 4, VIOLET_EDGE)
+            c.fillStyle = p.mark === 'violet' ? VIOLET_INK : INK
+            c.fillText(p.text, x + inset + (p.diamond ? DIAMOND : 0), y)
+            x += wide
         })
+        c.font = callerFont
     }
 
     box(0, 0, l.width, l.height, CREAM)
@@ -299,10 +342,32 @@ export function drawWeek(canvas, table) {
 
     // ---- a word on what the yellow means, since a roster on a wall has
     // nobody standing beside it to explain
+    //
+    // Laid out from the right edge backwards, since the second line of words is
+    // the longer and the first has to sit beside it without a gap that depends
+    // on how wide a phone's letters are.
     font(11)
+    const legendRight = l.width - l.pad
+    const changedWords = 'different hours this day, check the time'
+    const changedX = legendRight - c.measureText(changedWords).width
+    const diamondX = changedX - 6 - 4.5
+    const yellowWords = 'opening or closing shift'
+    const yellowX = diamondX - 4.5 - 22 - c.measureText(yellowWords).width
+    // A long restaurant name would run into the key, so then the key drops to
+    // the line of the dates, which is short.
+    font(26, '700')
+    const titleRight = l.pad + c.measureText(table.title).width
+    font(11)
+    const keyY = titleRight > yellowX - 22 - 12 ? l.pad + 44 : l.pad + 15
+    // Edged like the boxes it explains, so it still matches them in grey.
     c.fillStyle = YELLOW
-    c.fillRect(l.width - l.pad - 168, l.pad + 8, 14, 14)
-    text('opening or closing shift', l.width - l.pad - 146, l.pad + 15, { colour: MUTED })
+    c.fillRect(yellowX - 22, keyY - 7, 14, 14)
+    c.strokeStyle = YELLOW_EDGE
+    c.lineWidth = 1
+    c.strokeRect(yellowX - 22, keyY - 7, 14, 14)
+    text(yellowWords, yellowX, keyY, { colour: MUTED })
+    diamond(diamondX, keyY, 4.5, VIOLET_EDGE)
+    text(changedWords, changedX, keyY, { colour: MUTED })
 
     // ---- the days
     const headTop = y
@@ -330,17 +395,33 @@ export function drawWeek(canvas, table) {
     y += l.headH
 
     // ---- the store's own hours
-    box(l.pad, y, l.width - l.pad * 2, l.metaH, SLATE)
-    font(11, '700')
-    text('OPENING HOURS', l.pad + 12, y + l.metaH / 2, { colour: '#334155' })
-    font(12)
+    box(l.pad, y, l.width - l.pad * 2, l.metaH, HOURS_ROW)
+    font(12, '700')
+    text('OPENING HOURS', l.pad + 12, y + l.metaH / 2, { colour: INK })
+    font(13, '700')
     table.storeHours.forEach((v, i) => {
         // The whole column, a row at a time. Painted per row rather than as one
         // tall rectangle because rows paint their own backgrounds after this
         // point and would cover it.
         if (table.head[i]?.holiday) box(l.columnX(i), y, l.dayCol, l.metaH, BANK_HOLIDAY_WASH)
-        text(v, l.columnX(i) + l.dayCol / 2, y + l.metaH / 2, {
-            align: 'center', colour: '#334155', max: l.dayCol - 10,
+        const centre = l.columnX(i) + l.dayCol / 2
+        if (table.head[i]?.change) {
+            // Only the day's own hours. The usual ones are on the screens and
+            // saying them here would be two sets of hours on one cell.
+            box(l.columnX(i) + 2, y + 2, l.dayCol - 4, l.metaH - 4, VIOLET_WASH)
+            c.strokeStyle = VIOLET_EDGE
+            c.lineWidth = 2
+            c.strokeRect(l.columnX(i) + 3, y + 3, l.dayCol - 6, l.metaH - 6)
+            const room = l.dayCol - 10 - 14
+            font(13, '700')
+            const shown = Math.min(c.measureText(v).width, room)
+            const left = centre - (shown + 14) / 2
+            diamond(left + 4.5, y + l.metaH / 2, 4.5, VIOLET_EDGE)
+            text(v, left + 14, y + l.metaH / 2, { colour: VIOLET_INK, max: room })
+            return
+        }
+        text(v, centre, y + l.metaH / 2, {
+            align: 'center', colour: v === 'Closed' ? RED : INK, max: l.dayCol - 10,
         })
     })
     // The same weight that separates one person from the next, so the bands at

@@ -12,6 +12,7 @@ import { dayState, availabilityOn, availabilityStart } from '@/lib/availability'
 import { fullDate, shortDate, DAY_NAMES } from '@/lib/dates'
 import {
     weekRows, dayTotals, endLabel, shortTime, dayBreakLabels, fmtHours, hoursForDate, isClosedWeekday, shiftEdges,
+    hoursChange, shiftTouchesChange,
 } from '@/lib/roster'
 import { wholeDaysOn, holidayHoursInWeek } from '@/lib/absences'
 import { extraLabel, whatIsOn } from '@/lib/dayExtras'
@@ -71,11 +72,23 @@ export function weekTable({
     // The bank holiday goes on the sheet as well as on the screen, because the
     // sheet is what is printed and put on the wall. Staff reading it should not
     // be looking at a different week to the one that was planned.
+    //
+    // The day's change in hours rides here and not on the day objects, which
+    // are pinned to four keys. A closed day, whether it was closed for the day
+    // or never opens, is not "different hours": it is already red, and a violet
+    // mark on it would say it opens.
+    const changeFor = d => {
+        const note = noteFor(d)
+        if (note?.is_closed || (isClosedWeekday(openingHours, d) && !hoursFor(d))) return null
+        const change = hoursChange(openingHours, note, d)
+        return change.opening || change.closing ? change : null
+    }
     const head = (dates || []).map((d, i) => ({
         date: d,
         day: DAY_NAMES[i],
         label: fullDate(d),
         holiday: bankHolidayFor(d, noteFor(d)) ? BANK_HOLIDAY_LABEL : '',
+        change: changeFor(d),
     }))
 
     const storeHours = (dates || []).map(d => {
@@ -102,6 +115,7 @@ export function weekTable({
         holiday: holidayHoursInWeek(absences, row.employee.id, dates) || '',
         days: row.days.map(day => {
             const hours = hoursFor(day.date)
+            const change = head.find(h => h.date === day.date)?.change || null
             return {
                 date: day.date,
                 // A flag and not a kind, and it is flattened here rather than in
@@ -125,12 +139,17 @@ export function weekTable({
                     const edges = shiftEdges(s, hours)
                     const start = shortTime(s.starts_at)
                     const end = endLabel(s, hours)
+                    const touched = shiftTouchesChange(s, change)
                     return {
                         start,
                         end,
                         text: `${start} - ${end}`,
                         opens: edges.opening,
                         closes: edges.closing,
+                        // Which ends sit on a changed time, so the picture and
+                        // the sheet can mark them in violet.
+                        changedStart: touched.opening,
+                        changedEnd: touched.closing,
                     }
                 }),
             }
