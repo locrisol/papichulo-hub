@@ -5,11 +5,14 @@ import { useConfirm } from '@/context/confirm'
 import { dayLabel } from '@/lib/dates'
 import {
     shiftMinutes, breakFor, breakLabel, shortTime, fmtHours, shiftEdges, toMinutes,
+    shiftTouchesChange, changeWords,
 } from '@/lib/roster'
 import { canWorkAt, availabilityOn } from '@/lib/availability'
 import {
     modalFooter, labelClass, fieldClass, primaryButton, secondaryButton, rowButton, segmentTrack, segmentButton,
+    changedHours,
 } from '@/lib/controlStyles'
+import ChangedHoursMark from '@/components/roster/ChangedHoursMark'
 import ErrorBanner from '@/components/ui/ErrorBanner'
 
 // One shift: making it, changing it, removing it.
@@ -35,6 +38,7 @@ export default function ShiftDialog({
     employee,
     employees,
     dayHours,
+    change,
     breakRules,
     onSave,
     onRemove,
@@ -65,6 +69,12 @@ export default function ShiftDialog({
     const breakMinutes = breakFor(hours, breakRules)
 
     const edges = shiftEdges({ starts_at: form.startsAt, ends_at: form.endsAt }, dayHours)
+    // The day opens or closes at a different time from usual. Said beside the
+    // other hints, in the violet the roster uses for it, and whether or not this
+    // shift is on the changed end: somebody putting a shift on that day is the
+    // one who needs to know.
+    const touched = shiftTouchesChange({ starts_at: form.startsAt, ends_at: form.endsAt }, change)
+    const changedWords = changeWords(change)
 
     const problem = (() => {
         if (!form.employeeId) return 'Pick who is working it.'
@@ -179,6 +189,15 @@ export default function ShiftDialog({
                             <span className="text-gray-600">{fmtHours(hours)} hours</span>
                             <span className="text-muted">{breakLabel(breakMinutes)}</span>
                         </div>
+                        {changedWords && (
+                            <p className={`text-xs font-semibold mt-1.5 flex items-start gap-1.5 ${changedHours.ink}`}>
+                                <ChangedHoursMark decorative className="mt-1" />
+                                <span>
+                                    Different hours this day: {changedWords}.
+                                    {(touched.opening || touched.closing) && ' This shift is on the changed time.'}
+                                </span>
+                            </p>
+                        )}
                         {(edges.opening || edges.closing) && (
                             <p className="text-xs text-amber-700 mt-1.5">
                                 {edges.opening && edges.closing

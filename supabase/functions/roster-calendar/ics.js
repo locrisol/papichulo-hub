@@ -231,7 +231,10 @@ export function hoursForDate(openingHours, dayNote, date) {
     if (dayNote?.opens_at && dayNote?.closes_at) {
         return { open: String(dayNote.opens_at).slice(0, 5), close: String(dayNote.closes_at).slice(0, 5) }
     }
-    if (dayNote?.is_bank_holiday || bankHolidayOn(date)) {
+    // A weekday closed every week stays closed on a public holiday that only
+    // the calendar knows about; a ticked day still opens on the bank holiday hours.
+    const key = String(new Date(`${date}T00:00:00Z`).getUTCDay())
+    if (dayNote?.is_bank_holiday || (bankHolidayOn(date) && openingHours?.[key]?.closed !== true)) {
         const bh = openingHours?.bh
         if (bh?.open && bh?.close) return { open: bh.open, close: bh.close }
     }
@@ -320,4 +323,128 @@ export function closesStore(shift, dayHours) {
     const end = shift.starts_at && ends <= minutes(shift.starts_at) ? ends + 1440 : ends
     const close = minutes(dayHours.close)
     return end > (close <= minutes(dayHours.open) ? close + 1440 : close)
+}
+
+// How a day's hours differ from the weekday's own, for the roster's changed
+// hours note.
+//
+// The same rule as hoursChange in lib/roster.js, and a test runs every copy. The
+// comparison is against the plain weekday hours and never the bank holiday ones,
+// so a bank holiday on different hours is a change. A close is read as the night
+// it belongs to, so 01:00 against 23:00 is later.
+export function hoursChange(openingHours, dayNote, date) {
+    const usual = weekdayHours(openingHours, date)
+    const usuallyClosed = openingHours?.[String(new Date(`${date}T00:00:00Z`).getUTCDay())]?.closed === true
+    if (dayNote?.is_closed) {
+        return { hours: null, usual, opening: null, closing: null, closed: true, usuallyClosed }
+    }
+
+    const hours = hoursForDate(openingHours, dayNote, date)
+    const none = { hours, usual, opening: null, closing: null, closed: false, usuallyClosed }
+    // A weekday marked closed every week that opens anyway is all change.
+    if (usuallyClosed && hours) return { ...none, opening: 'earlier', closing: 'later' }
+    if (!hours || !usual) return none
+
+    const opensDiff = minutes(hours.open) - minutes(usual.open)
+    const closesDiff = closeAt(hours) - closeAt(usual)
+    return {
+        ...none,
+        opening: opensDiff < 0 ? 'earlier' : opensDiff > 0 ? 'later' : null,
+        closing: closesDiff < 0 ? 'earlier' : closesDiff > 0 ? 'later' : null,
+    }
+}
+
+// Which ends of a shift sit on a changed time: an opening end when it starts at
+// or before the later of the two opens, a closing end when it finishes at or
+// after the earlier of the two closes.
+export function shiftTouchesChange(shift, change) {
+    const none = { opening: false, closing: false }
+    if (!change?.hours) return none
+    // A usually closed day has no usual hours, so only the day's own count.
+    if (change.usuallyClosed) {
+        return {
+            opening: minutes(shift.starts_at) <= minutes(change.hours.open),
+            closing: endAt(shift) >= closeAt(change.hours),
+        }
+    }
+    if (!change.usual) return none
+    return {
+        opening: Boolean(change.opening)
+            && minutes(shift.starts_at) <= Math.max(minutes(change.hours.open), minutes(change.usual.open)),
+        closing: Boolean(change.closing)
+            && endAt(shift) >= Math.min(closeAt(change.hours), closeAt(change.usual)),
+    }
+}
+
+// The changed ends in a few words. The usual hours are left out on purpose.
+export function changeWords(change) {
+    // A closed day is already red everywhere and gets no violet mark, so it has
+    // no words either. A caller that shows words whenever there are some would
+    // otherwise print "Work (closed)" on a shift left on a closed day.
+    if (change?.closed) return ''
+    const words = []
+    if (change?.opening && change.hours) words.push(`opens ${String(change.hours.open).slice(0, 5)}`)
+    if (change?.closing && change.hours) words.push(`closes ${String(change.hours.close).slice(0, 5)}`)
+    return words.join(', ')
+}
+
+// The plain weekday hours, ignoring any bank holiday or one off day.
+function weekdayHours(openingHours, date) {
+    const day = openingHours?.[String(new Date(`${date}T00:00:00Z`).getUTCDay())]
+    if (!day?.open || !day?.close) return null
+    return day
+}
+
+// When the store shuts, as the night it belongs to.
+function closeAt(day) {
+    const close = minutes(day.close)
+    return close <= minutes(day.open) ? close + 1440 : close
+}
+
+// When a shift finishes, measured from the start of the day it began on.
+function endAt(shift) {
+    const ends = minutes(shift.ends_at)
+    return shift.starts_at && ends <= minutes(shift.starts_at) ? ends + 1440 : ends
+}
+
+// The sentence under a shift that sits on a changed time.
+//
+// The same wording as shiftChangeNote in lib/roster.js, and a test runs both.
+// Empty when the shift is not touched, the day is closed or there are no hours.
+// The usual hours are never in it.
+export function shiftChangeNote(change, touched) {
+    if (!change?.hours || change.closed) return ''
+    const parts = []
+    if (touched?.opening) parts.push(`opens at ${String(change.hours.open).slice(0, 5)}`)
+    if (touched?.closing) parts.push(`closes at ${String(change.hours.close).slice(0, 5)}`)
+    if (parts.length === 0) return ''
+    const check = parts.length === 2
+        ? 'Check your times.'
+        : touched.opening ? 'Check your starting time.' : 'Check your finishing time.'
+    return `Different hours this day: the restaurant ${parts.join(' and ')}. ${check}`
+}
+
+// What a calendar event says about a day with different hours.
+//
+// The mark goes on the shifts the change reaches and nowhere else, so a lunch
+// shift on a day that closes early is an ordinary Work with no note, exactly as
+// it was before. For a touched shift the summary gets the changed ends in
+// brackets, such as Work (closes 17:00), and the note is the sentence staff read
+// on their roster screen. Only the ends that changed for the day are named, and
+// the usual hours are never printed. A closed day gets nothing, because
+// changeWords is empty for it.
+//
+// The shift is the row as stored, with starts_at and ends_at.
+export function changedShiftText(shift, change) {
+    const none = { summarySuffix: '', note: '' }
+    if (!change || change.closed) return none
+    const touched = shiftTouchesChange(shift, change)
+    const words = changeWords({
+        ...change,
+        opening: touched.opening ? change.opening : null,
+        closing: touched.closing ? change.closing : null,
+    })
+    const note = shiftChangeNote(change, touched)
+    if (!words || !note) return none
+    return { summarySuffix: ` (${words})`, note }
 }

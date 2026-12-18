@@ -4,7 +4,7 @@ import Modal from '@/components/ui/Modal'
 import { supabase } from '@/lib/supabase'
 import { friendlyError } from '@/lib/errors'
 import { dayLabel } from '@/lib/dates'
-import { hoursForDay, shortTime, BANK_HOLIDAY } from '@/lib/roster'
+import { hoursForDay, isClosedWeekday, shortTime, BANK_HOLIDAY } from '@/lib/roster'
 import { bankHolidayOn, BANK_HOLIDAY_INK } from '@/lib/bankHolidays'
 import { modalFooter, removeButton, secondaryButton, checkbox, labelClass, fieldClass, hintClass, primaryButton, rowButton, chip } from '@/lib/controlStyles'
 import { mirrorClosedToSales } from '@/lib/closedDays'
@@ -39,6 +39,7 @@ export default function DayNoteDialog({
     // of them ends up clearing what the other just set.
     const show = part => !only || only === part
     const usual = hoursForDay(usualHours, date)
+    const closedEveryWeek = isClosedWeekday(usualHours, date)
     // One of the ten, worked out from the date. Nothing to tick on a day that
     // is one.
     const publicHoliday = bankHolidayOn(date)
@@ -137,6 +138,11 @@ export default function DayNoteDialog({
                             {usual && (
                                 <span className="text-muted">
                                     {' '}· usually {usual.open} to {usual.close}
+                                </span>
+                            )}
+                            {!usual && closedEveryWeek && (
+                                <span className="text-muted">
+                                    {' '}· usually closed
                                 </span>
                             )}
                         </p>

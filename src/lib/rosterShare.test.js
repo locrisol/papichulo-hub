@@ -162,6 +162,17 @@ describe('weekTable', () => {
         expect(t.storeHours[2]).toBe('')
     })
 
+    it('says a weekday closed every week is closed, unless a note opens it', () => {
+        const day = new Date(DATES[2] + 'T00:00:00').getDay()
+        const closed = { ...openingHours, [day]: { closed: true } }
+        expect(build({ openingHours: closed }).storeHours[2]).toBe('Closed')
+        expect(build({ openingHours: closed }).storeHours[1]).toBe('09:00 to 21:00')
+        const opened = build({
+            openingHours: closed, dayNotes: [{ note_date: DATES[2], opens_at: '10:00', closes_at: '16:00' }],
+        })
+        expect(opened.storeHours[2]).toBe('10:00 to 16:00')
+    })
+
     it('says a closed day is closed', () => {
         const t = build({ dayNotes: [{ note_date: DATES[2], is_closed: true }] })
         expect(t.storeHours[2]).toBe('Closed')
@@ -769,5 +780,45 @@ describe('a label on a band', () => {
     it('leaves the band alone when there are none', () => {
         expect(build({ diary: [promotion] }).bands[0].label)
             .toBe('Promotion (15% off wraps)')
+    })
+})
+
+// Different hours on the shared week. The change rides on the head and the
+// shift ends carry flags, and the day objects keep the four keys they are
+// pinned to.
+describe('different hours on a day', () => {
+    const early = [{ note_date: DATES[1], opens_at: '09:00', closes_at: '17:00' }]
+
+    it('puts the change on the head of a day that closes early', () => {
+        const t = build({ dayNotes: early })
+        expect(t.head[1].change.closing).toBe('earlier')
+        expect(t.head[1].change.hours).toEqual({ open: '09:00', close: '17:00' })
+        expect(t.head[0].change).toBeNull()
+    })
+
+    it('marks the shift that runs to the early close and not the one before it', () => {
+        const t = build({ dayNotes: early })
+        const [late, morning] = [t.people[0].days[1].shifts[0], t.people[1].days[1].shifts[0]]
+        expect(late.changedEnd).toBe(true)
+        expect(late.changedStart).toBe(false)
+        expect(morning.changedEnd).toBe(false)
+        expect(morning.changedStart).toBe(false)
+    })
+
+    it('leaves the day object with the keys it is pinned to', () => {
+        const t = build({ dayNotes: early })
+        expect(Object.keys(t.people[0].days[1]).sort()).toEqual(['away', 'breaks', 'date', 'shifts'])
+    })
+
+    it('never counts a day closed by a note', () => {
+        const t = build({ dayNotes: [{ note_date: DATES[1], is_closed: true }] })
+        expect(t.head[1].change).toBeNull()
+        expect(t.people[0].days[1].shifts[0].changedEnd).toBe(false)
+    })
+
+    it('never counts a weekday that is closed every week', () => {
+        const t = build({ openingHours: { ...openingHours, 1: { closed: true } } })
+        expect(t.head[1].change).toBeNull()
+        expect(t.people[0].days[1].shifts[0].changedEnd).toBe(false)
     })
 })

@@ -8,14 +8,15 @@ const { default: ShiftDialog } = await import('./ShiftDialog')
 
 const ANA = { id: 'e1', full_name: 'Ana', availability: null }
 
-function draw(shift) {
+function draw(shift, change) {
     render(
         <ShiftDialog
             shift={{ id: 's1', employee_id: 'e1', ...shift }}
             date="2026-10-07"
             employee={ANA}
             employees={[ANA]}
-            dayHours={{ open: '09:00', close: '22:00' }}
+            dayHours={change?.hours || { open: '09:00', close: '22:00' }}
+            change={change}
             breakRules={null}
             onSave={() => {}}
             onRemove={() => {}}
@@ -85,5 +86,29 @@ describe('time off from the shift form', () => {
     it('offers neither where nobody asked for it', () => {
         open({ employee_id: 'e1' }, undefined)
         expect(screen.queryByRole('button', { name: 'Time off' })).toBeNull()
+    })
+})
+
+// His, 18 December: a day that opens or closes at a different time says so
+// where the dialog talks about the hours, without naming the usual ones.
+describe('a shift on a day with different hours', () => {
+    const closesEarly = {
+        hours: { open: '09:00', close: '17:00' },
+        usual: { open: '09:00', close: '23:00' },
+        opening: null,
+        closing: 'earlier',
+        closed: false,
+    }
+
+    it('says the hours are different and what the change is', () => {
+        draw({ starts_at: '12:00:00', ends_at: '17:00:00' }, closesEarly)
+        expect(screen.getByText(/Different hours this day: closes 17:00\./)).toBeInTheDocument()
+        expect(screen.getByText(/This shift is on the changed time\./)).toBeInTheDocument()
+        expect(document.body.textContent).not.toMatch(/usual/i)
+    })
+
+    it('says nothing on an ordinary day', () => {
+        draw({ starts_at: '12:00:00', ends_at: '17:00:00' })
+        expect(screen.queryByText(/Different hours this day/)).toBeNull()
     })
 })

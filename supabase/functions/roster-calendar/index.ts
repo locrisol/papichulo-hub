@@ -28,7 +28,9 @@
 // poor way to find out.
 
 import { createClient } from 'jsr:@supabase/supabase-js@2'
-import { buildIcs, hoursForDate, closesStore, publishedFor } from './ics.js'
+import {
+    buildIcs, hoursForDate, closesStore, publishedFor, hoursChange, changedShiftText,
+} from './ics.js'
 
 // The key that can read past row level security, under whichever name this
 // project's runtime gives it.
@@ -120,15 +122,19 @@ Deno.serve(async (request) => {
     // their phone in the meantime, as though they were off.
     const events = publishedFor(shiftsRes.data, employee.id).map(s => {
         const hours = hoursForDate(restaurant?.opening_hours, noteFor(s.shift_date), s.shift_date)
+        // A shift on a changed time says so in its title and in its note. One
+        // that the change does not reach stays exactly as it was.
+        const change = hoursChange(restaurant?.opening_hours, noteFor(s.shift_date), s.shift_date)
+        const changed = changedShiftText(s, change)
         return {
             id: s.id,
             date: s.shift_date,
             start: String(s.starts_at).slice(0, 5),
             end: String(s.ends_at).slice(0, 5),
             closesStore: closesStore(s, hours),
-            summary: 'Work',
+            summary: `Work${changed.summarySuffix}`,
             location: restaurant?.name || '',
-            description: s.note || '',
+            description: changed.note && s.note ? `${changed.note}\n\n${s.note}` : (changed.note || s.note || ''),
         }
     })
 

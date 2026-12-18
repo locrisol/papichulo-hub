@@ -19,7 +19,7 @@
 // calls at the bottom only carry out what was planned.
 
 import { addDays, daysBetween, dayLabel, dayList } from '@/lib/dates'
-import { hoursForDate, shortTime, BANK_HOLIDAY } from '@/lib/roster'
+import { hoursForDate, isClosedWeekday, shortTime, BANK_HOLIDAY } from '@/lib/roster'
 import { bankHolidayOn, bankHolidaysBetween } from '@/lib/bankHolidays'
 import { noteIsEmpty, mirrorClosedToSales } from '@/lib/closedDays'
 import { namesList } from '@/lib/format'
@@ -165,11 +165,15 @@ export function comingUp(notes, openingHours, today, weeks = HOLIDAY_WEEKS) {
             // holiday it is, and a ticked bank holiday is read the way the
             // roster reads it.
             const hours = hoursForDate(openingHours, byDate[h.date], h.date)
+            // A holiday on a weekday that is closed every week is shut whether
+            // or not bank holiday hours are set, the same as on the roster.
+            // Only a day somebody ticked as a bank holiday opens on them.
+            const shut = !hours && isClosedWeekday(openingHours, h.date)
             return {
                 date: h.date,
                 id: null,
                 set: false,
-                closed: false,
+                closed: shut,
                 hours,
                 kind: !hours ? 'none' : bankSet ? 'bank' : 'usual',
                 label: byDate[h.date]?.note || '',

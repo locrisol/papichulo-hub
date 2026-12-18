@@ -27,9 +27,11 @@ const tables = {
 let db
 // Who is signed in. A store manager unless a test says otherwise.
 let me
+// The restaurant on screen, so a test can give it incomplete opening hours.
+let restaurant
 vi.mock('@/lib/supabase', () => ({ supabase: new Proxy({}, { get: (_, k) => db[k] }) }))
 vi.mock('@/context/restaurant', () => ({
-    useRestaurant: () => ({ activeRestaurant: A_RESTAURANT, setActiveRestaurant: () => {} }),
+    useRestaurant: () => ({ activeRestaurant: restaurant, setActiveRestaurant: () => {} }),
 }))
 vi.mock('@/context/auth', () => ({ useAuth: () => ({ user: me }) }))
 vi.mock('@/context/confirm', () => ({ useConfirm: () => () => Promise.resolve(true) }))
@@ -41,6 +43,7 @@ const { default: RosterPage } = await import('./RosterPage')
 
 beforeEach(() => {
     me = { ...A_MANAGER }
+    restaurant = A_RESTAURANT
     db = {
         from: vi.fn(table => {
             if (table === 'events') return makeQuery({ data: null, error: { message: 'Failed to fetch' } })
@@ -89,6 +92,40 @@ describe('how the restaurant is set up, from the roster', () => {
         for (const name of SETTINGS) {
             expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
         }
+    })
+})
+
+describe('opening hours that are not finished', () => {
+    const SET = 'Set the opening hours'
+
+    it('asks a store manager to set them, with a button for the dialog', async () => {
+        restaurant = { ...A_RESTAURANT, opening_hours: { 1: { open: '09:00', close: '21:00' } } }
+        renderWithRouter(<RosterPage />)
+        const button = await screen.findByRole('button', { name: SET })
+        await userEvent.click(button)
+        expect(await screen.findByText('The usual week')).toBeInTheDocument()
+    })
+
+    it('asks when none were ever saved', async () => {
+        restaurant = { ...A_RESTAURANT, opening_hours: null }
+        renderWithRouter(<RosterPage />)
+        expect(await screen.findByRole('button', { name: SET })).toBeInTheDocument()
+    })
+
+    it('says nothing once every day has hours or is closed', async () => {
+        const hours = { open: '09:00', close: '21:00' }
+        restaurant = { ...A_RESTAURANT, opening_hours: { 0: { closed: true }, 1: hours, 2: hours, 3: hours, 4: hours, 5: hours, 6: hours } }
+        renderWithRouter(<RosterPage />)
+        expect(await screen.findByRole('button', { name: 'Add staff' })).toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: SET })).not.toBeInTheDocument()
+    })
+
+    it('is not shown to somebody who cannot open the dialog', async () => {
+        me.role = 'owner'
+        restaurant = { ...A_RESTAURANT, opening_hours: null }
+        renderWithRouter(<RosterPage />)
+        expect(await screen.findByRole('button', { name: 'Add staff' })).toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: SET })).not.toBeInTheDocument()
     })
 })
 

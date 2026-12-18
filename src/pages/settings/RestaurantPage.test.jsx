@@ -253,6 +253,19 @@ describe('the Special days card', () => {
         vi.useRealTimers()
     })
 
+    it('says some days still need hours when the week is not finished, and not when it is', async () => {
+        withDays([])
+        restaurant = { ...EMPTY, opening_hours: { 1: WEEK, 2: WEEK } }
+        const { unmount } = renderWithRouter(<RestaurantPage />)
+        expect(await screen.findByText(/Open 2 days a week\. Some days still need hours, or to be marked closed\./)).toBeInTheDocument()
+        unmount()
+
+        restaurant = { ...EMPTY, opening_hours: { 0: { closed: true }, 1: WEEK, 2: WEEK, 3: WEEK, 4: WEEK, 5: WEEK, 6: WEEK } }
+        renderWithRouter(<RestaurantPage />)
+        expect(await screen.findByText(/Open 6 days a week\./)).toBeInTheDocument()
+        expect(screen.queryByText(/Some days still need hours/)).not.toBeInTheDocument()
+    })
+
     it('says what goes there when nothing is set, and which holidays open on the bank holiday hours', async () => {
         withDays([])
         renderWithRouter(<RestaurantPage />)

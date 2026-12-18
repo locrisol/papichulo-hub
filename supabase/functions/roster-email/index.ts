@@ -70,7 +70,7 @@ import {
     tooLate,
 } from './email.js'
 import { mimeParts, headersFor, base64Pdf } from './mime.js'
-import { hoursForDate } from './hours.js'
+import { hoursForDate, hoursChange } from './hours.js'
 
 const MANAGERS = ['owner', 'store_manager']
 
@@ -606,7 +606,9 @@ Deno.serve(async (request) => {
             const noteOn = (date: string) => (dayNotes.data || []).find(n => n.note_date === date) || null
             const hoursOn = (date: string) => hoursForDate(houseHours.data?.opening_hours, noteOn(date), date)
 
-            const halves = swapHalves(ask, rows || [], hoursOn)
+            const changeOn = (date: string) => hoursChange(houseHours.data?.opening_hours, noteOn(date), date)
+
+            const halves = swapHalves(ask, rows || [], hoursOn, changeOn)
             if (halves.length === 0) return json({ sent: 0, why: 'the shifts are gone' })
 
             const names: Record<string, string> = {}
@@ -750,11 +752,29 @@ Deno.serve(async (request) => {
                 .lte('shift_date', absence.ends_on || absence.starts_on)
                 .order('shift_date')
 
+            // The store's hours on the days of those shifts, so a day on
+            // different hours is named in the mail.
+            const clashDays = [...new Set((clashes || []).map(c => c.shift_date))]
+            const [clashHours, clashNotes] = clashDays.length > 0
+                ? await Promise.all([
+                    admin.from('restaurants').select('opening_hours').eq('id', absence.restaurant_id).maybeSingle(),
+                    admin.from('day_notes')
+                        .select('note_date, opens_at, closes_at, is_closed, is_bank_holiday')
+                        .eq('restaurant_id', absence.restaurant_id)
+                        .in('note_date', clashDays),
+                ])
+                : [{ data: null }, { data: [] }]
+            const changeOn = (date: string) => hoursChange(
+                clashHours.data?.opening_hours,
+                (clashNotes.data || []).find((n: { note_date: string }) => n.note_date === date) || null,
+                date)
+
             const mail = requestEmail({
                 absence,
                 employeeName: employee.full_name,
                 restaurantName: house.name,
                 clashes: clashes || [],
+                changeOn,
                 appUrl,
                 askerIsManager,
                 now: new Date().toISOString(),

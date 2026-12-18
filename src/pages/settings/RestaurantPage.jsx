@@ -17,7 +17,7 @@ import { anchorOf, periodOf, periodWords } from '@/lib/payPeriod'
 import { resolveTarget, describeTargets } from '@/lib/costTargets'
 import { friendlyError } from '@/lib/errors'
 import { loadDayNotes, comingUp, summaryOf } from '@/lib/specialDays'
-import { DEFAULT_BREAK_RULES, BANK_HOLIDAY } from '@/lib/roster'
+import { DEFAULT_BREAK_RULES, BANK_HOLIDAY, openingHoursComplete } from '@/lib/roster'
 import { DEFAULT_RULES } from '@/lib/workRules'
 import { numberField } from '@/lib/numberInput'
 import { card, rowButton, labelClass, hintClass, secondaryButton, fieldClass } from '@/lib/controlStyles'
@@ -191,7 +191,7 @@ export default function RestaurantPage() {
         : ' No bank holiday hours set, so bank holidays use the usual hours.'
     const openingSummary = openDays === 0
         ? 'Not set yet. Until they are, the roster cannot mark opening or closing shifts.'
-        : `Open ${openDays} ${openDays === 1 ? 'day' : 'days'} a week.${bankSummary}`
+        : `Open ${openDays} ${openDays === 1 ? 'day' : 'days'} a week.${openingHoursComplete(activeRestaurant?.opening_hours) ? '' : ' Some days still need hours, or to be marked closed.'}${bankSummary}`
 
     const daysHere = dayNotes.id === restaurantId ? dayNotes : null
     const specialSummary = daysHere?.notes

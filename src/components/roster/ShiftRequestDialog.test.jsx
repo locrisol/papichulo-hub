@@ -181,3 +181,38 @@ describe('a send that failed', () => {
         expect(screen.queryByRole('alert')).toBeNull()
     })
 })
+
+// A shift whose start or end sits on a day's different hours says so, the same
+// test as My week: a shift that ends before the early close is left plain.
+describe('a day with different hours', () => {
+    const DAY = { open: '09:00', close: '21:00' }
+    const HOURS = Object.fromEntries(['0', '1', '2', '3', '4', '5', '6'].map(k => [k, DAY]))
+    const note = (note_date, closes_at) => ({ note_date, opens_at: '09:00:00', closes_at })
+
+    function drawWithNotes() {
+        render(
+            <ShiftRequestDialog
+                mine={ANA_WED} theirs={null} meId="ana" weekShifts={WEEK} employees={PEOPLE}
+                absences={[]} breakRules={null} onSend={() => {}} onClose={() => {}} saving={false}
+                openingHours={HOURS}
+                // Thursday closes at 15:00, before Ben's 17:00 finish. Friday
+                // closes at 20:00, after Cal's 18:00 finish.
+                dayNotes={[note(THU, '15:00:00'), note(FRI, '20:00:00')]}
+            />,
+        )
+    }
+
+    it('marks a shift that runs past the early close', () => {
+        drawWithNotes()
+        fireEvent.click(screen.getByRole('button', { name: /Ben Walsh/ }))
+        expect(screen.getByRole('button', { name: /09:00 to Closing different hours this day/ })).toBeInTheDocument()
+    })
+
+    it('leaves a shift that ends before the early close plain', () => {
+        drawWithNotes()
+        fireEvent.click(screen.getByRole('button', { name: /Cal Byrne/ }))
+        const own = screen.getByRole('button', { name: /12:00 to 18:00/ })
+        expect(own.textContent).not.toContain('different hours')
+        expect(own.querySelector('[data-changed-hours-mark]')).toBeNull()
+    })
+})

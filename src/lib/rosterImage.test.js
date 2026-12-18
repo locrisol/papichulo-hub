@@ -17,7 +17,10 @@ import { weekTable } from '@/lib/rosterShare'
 // exercise the wrapping and the layout, which is where the arithmetic is.
 
 function fakeCanvas() {
-    const calls = { fillText: [], fillRect: 0 }
+    const calls = { fillText: [], fillRect: 0, fills: [], inks: [], shapes: [] }
+    // The colour and font in force, so a test can ask what colour a piece of
+    // text or a shape was drawn in.
+    const state = { fillStyle: '', font: '' }
 
     // Only the three that say anything are real. Everything else a canvas can
     // be asked to do is answered with a no op, through a proxy rather than a
@@ -25,12 +28,20 @@ function fakeCanvas() {
     // not break this test instead of the thing it is testing.
     const real = {
         fillRect: () => { calls.fillRect += 1 },
-        fillText: (text) => { calls.fillText.push(String(text)) },
+        fillText: (text) => {
+            calls.fillText.push(String(text))
+            calls.inks.push({ text: String(text), fill: state.fillStyle, font: state.font })
+        },
+        fill: () => { calls.shapes.push(state.fillStyle) },
         measureText: t => ({ width: String(t).length * 7 }),
     }
     const c = new Proxy(real, {
-        get: (target, key) => (key in target ? target[key] : () => {}),
-        set: () => true,
+        get: (target, key) => (key in target ? target[key] : key in state ? state[key] : () => {}),
+        set: (_, key, value) => {
+            if (key === 'fillStyle') calls.fills.push(String(value))
+            if (key in state) state[key] = String(value)
+            return true
+        },
     })
 
     return { canvas: { width: 0, height: 0, getContext: () => c }, calls }
@@ -125,5 +136,72 @@ describe('drawing a week', () => {
         })
         const { canvas } = fakeCanvas()
         expect(() => drawWeek(canvas, bare)).not.toThrow()
+    })
+})
+
+// Different hours on the picture. The violet is the owner's approved mark and
+// the usual hours are never printed, only the day's own.
+describe('different hours on the picture', () => {
+    const week = notes => weekTable({
+        dates: DATES,
+        employees: [{ id: 'e1', full_name: 'Majo', hourly_rate: 12 }],
+        shifts: [{ id: 'a', employee_id: 'e1', shift_date: DATES[4], starts_at: '12:00', ends_at: '17:00', break_minutes: 0 }],
+        dayNotes: notes,
+        openingHours: { 4: { open: '12:00', close: '21:00' } },
+        today: DATES[0],
+    })
+    const early = week([{ note_date: DATES[4], opens_at: '12:00', closes_at: '17:00' }])
+
+    it('prints only the changed day own hours, never the usual ones', () => {
+        const { canvas, calls } = fakeCanvas()
+        drawWeek(canvas, early)
+        expect(calls.fillText).toContain('12:00 to 17:00')
+        expect(calls.fillText.join(' ')).not.toContain('21:00')
+        expect(calls.fillText.join(' ').toLowerCase()).not.toContain('usual')
+    })
+
+    it('draws the violet on a changed day and the closing shift in it', () => {
+        const { canvas, calls } = fakeCanvas()
+        drawWeek(canvas, early)
+        expect(calls.fills).toContain('#EDE9FE')
+        // The shift's finish sits on the early close, so it is in violet ink;
+        // its start did not change, so it is not.
+        const ink = text => calls.inks.filter(i => i.text === text).map(i => i.fill)
+        expect(ink('17:00')).toContain('#4c1d95')
+        expect(ink('12:00')).not.toContain('#4c1d95')
+    })
+
+    // Both ends violet in a column too narrow for them: the letters shrink and
+    // both diamonds stay, since in grey the diamond is what tells violet from
+    // yellow.
+    it('keeps both diamonds when both ends are violet and the column is tight', () => {
+        const both = weekTable({
+            dates: DATES,
+            employees: [{ id: 'e1', full_name: 'Majo', hourly_rate: 12 }],
+            shifts: [{ id: 'a', employee_id: 'e1', shift_date: DATES[4], starts_at: '09:00', ends_at: '22:00', break_minutes: 0 }],
+            dayNotes: [{ note_date: DATES[4], opens_at: '12:00', closes_at: '17:00' }],
+            openingHours: { 4: { open: '09:00', close: '21:00' } },
+            today: DATES[0],
+        })
+        const { canvas, calls } = fakeCanvas()
+        drawWeek(canvas, both)
+        // The key's diamond, the hours cell's, and one at each end of the shift.
+        expect(calls.shapes.filter(f => f === '#7C3AED')).toHaveLength(4)
+        const closing = calls.inks.find(i => i.text === 'Closing')
+        expect(closing.fill).toBe('#4c1d95')
+        expect(closing.font).not.toMatch(/\b13px/)
+    })
+
+    it('draws no violet at all in a normal week', () => {
+        const { canvas, calls } = fakeCanvas()
+        drawWeek(canvas, week([]))
+        expect(calls.fills).not.toContain('#EDE9FE')
+    })
+
+    it('says in the key what the violet means', () => {
+        const { canvas, calls } = fakeCanvas()
+        drawWeek(canvas, week([]))
+        expect(calls.fillText).toContain('opening or closing shift')
+        expect(calls.fillText).toContain('different hours this day, check the time')
     })
 })
