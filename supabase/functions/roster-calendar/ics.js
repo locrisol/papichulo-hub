@@ -406,3 +406,45 @@ function endAt(shift) {
     const ends = minutes(shift.ends_at)
     return shift.starts_at && ends <= minutes(shift.starts_at) ? ends + 1440 : ends
 }
+
+// The sentence under a shift that sits on a changed time.
+//
+// The same wording as shiftChangeNote in lib/roster.js, and a test runs both.
+// Empty when the shift is not touched, the day is closed or there are no hours.
+// The usual hours are never in it.
+export function shiftChangeNote(change, touched) {
+    if (!change?.hours || change.closed) return ''
+    const parts = []
+    if (touched?.opening) parts.push(`opens at ${String(change.hours.open).slice(0, 5)}`)
+    if (touched?.closing) parts.push(`closes at ${String(change.hours.close).slice(0, 5)}`)
+    if (parts.length === 0) return ''
+    const check = parts.length === 2
+        ? 'Check your times.'
+        : touched.opening ? 'Check your starting time.' : 'Check your finishing time.'
+    return `Different hours this day: the restaurant ${parts.join(' and ')}. ${check}`
+}
+
+// What a calendar event says about a day with different hours.
+//
+// The mark goes on the shifts the change reaches and nowhere else, so a lunch
+// shift on a day that closes early is an ordinary Work with no note, exactly as
+// it was before. For a touched shift the summary gets the changed ends in
+// brackets, such as Work (closes 17:00), and the note is the sentence staff read
+// on their roster screen. Only the ends that changed for the day are named, and
+// the usual hours are never printed. A closed day gets nothing, because
+// changeWords is empty for it.
+//
+// The shift is the row as stored, with starts_at and ends_at.
+export function changedShiftText(shift, change) {
+    const none = { summarySuffix: '', note: '' }
+    if (!change || change.closed) return none
+    const touched = shiftTouchesChange(shift, change)
+    const words = changeWords({
+        ...change,
+        opening: touched.opening ? change.opening : null,
+        closing: touched.closing ? change.closing : null,
+    })
+    const note = shiftChangeNote(change, touched)
+    if (!words || !note) return none
+    return { summarySuffix: ` (${words})`, note }
+}

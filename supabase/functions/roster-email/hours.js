@@ -113,6 +113,34 @@ export function changeWords(change) {
     return words.join(', ')
 }
 
+// The sentence for somebody whose own shift sits on a changed time.
+//
+// The same wording as shiftChangeNote in lib/roster.js, and a test runs every
+// copy. Empty when the shift is not touched, the day is closed or there are no
+// hours. The usual hours are never in it.
+export function shiftChangeNote(change, touched) {
+    if (!change?.hours || change.closed) return ''
+    const parts = []
+    if (touched?.opening) parts.push(`opens at ${String(change.hours.open).slice(0, 5)}`)
+    if (touched?.closing) parts.push(`closes at ${String(change.hours.close).slice(0, 5)}`)
+    if (parts.length === 0) return ''
+    const check = parts.length === 2
+        ? 'Check your times.'
+        : touched.opening ? 'Check your starting time.' : 'Check your finishing time.'
+    return `Different hours this day: the restaurant ${parts.join(' and ')}. ${check}`
+}
+
+// The changed ends a shift reaches, as the end of a sentence about the day:
+// closes at 17:00, opens at 10:00, or opens at 10:00 and closes at 17:00.
+// Empty on a closed day or when neither end is touched.
+export function touchedWords(change, touched) {
+    if (!change?.hours || change.closed) return ''
+    const parts = []
+    if (touched?.opening) parts.push(`opens at ${String(change.hours.open).slice(0, 5)}`)
+    if (touched?.closing) parts.push(`closes at ${String(change.hours.close).slice(0, 5)}`)
+    return parts.join(' and ')
+}
+
 // The plain weekday hours, ignoring any bank holiday or one off day.
 function weekdayHours(openingHours, date) {
     const day = openingHours?.[String(new Date(`${date}T00:00:00Z`).getUTCDay())]

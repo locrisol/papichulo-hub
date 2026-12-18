@@ -4,15 +4,17 @@ import {
     foldLine, escapeIcs, stamp, nextDay, eventTimes, buildIcs, asPublished, publishedFor,
     hoursForDate as feedHours, closesStore, TZID,
     hoursChange as feedChange, shiftTouchesChange as feedTouches, changeWords as feedWords,
+    shiftChangeNote as feedNote, changedShiftText,
     bankHolidays as feedBankHolidays, bankHolidayOn as feedBankHolidayOn,
 } from '../../supabase/functions/roster-calendar/ics'
 import {
     hoursForDate as appHours, shiftEdges, hoursChange as appChange,
-    shiftTouchesChange as appTouches, changeWords as appWords,
+    shiftTouchesChange as appTouches, changeWords as appWords, shiftChangeNote as appNote,
 } from '@/lib/roster'
 import {
     hoursForDate as mailHours, closesStore as mailClosesStore,
     hoursChange as mailChange, shiftTouchesChange as mailTouches, changeWords as mailWords,
+    shiftChangeNote as mailNote,
     bankHolidays as mailBankHolidays, bankHolidayOn as mailBankHolidayOn,
 } from '../../supabase/functions/roster-email/hours'
 import { bankHolidays as appBankHolidays } from '@/lib/bankHolidays'
@@ -305,8 +307,8 @@ describe('closesStore', () => {
 // a finishing time in somebody's diary or inbox that the roster deliberately
 // hides. Each function deploys only its own folder, so each carries a copy.
 const COPIES = [
-    ['the calendar feed', { closes: closesStore, hours: feedHours, change: feedChange, touches: feedTouches, words: feedWords, holidays: feedBankHolidays, on: feedBankHolidayOn }],
-    ['the swap mails', { closes: mailClosesStore, hours: mailHours, change: mailChange, touches: mailTouches, words: mailWords, holidays: mailBankHolidays, on: mailBankHolidayOn }],
+    ['the calendar feed', { closes: closesStore, hours: feedHours, change: feedChange, touches: feedTouches, words: feedWords, note: feedNote, holidays: feedBankHolidays, on: feedBankHolidayOn }],
+    ['the swap mails', { closes: mailClosesStore, hours: mailHours, change: mailChange, touches: mailTouches, words: mailWords, note: mailNote, holidays: mailBankHolidays, on: mailBankHolidayOn }],
 ]
 
 describe('every copy of the closing rule agrees with the app', () => {
@@ -420,7 +422,7 @@ describe('every copy of the changed hours rule agrees with the app', () => {
         ['17:00:00', '00:30:00'], ['12:00:00', '22:00:00'],
     ]
 
-    for (const [copy, { change, touches, words }] of COPIES) {
+    for (const [copy, { change, touches, words, note: copyNote }] of COPIES) {
         for (const [name, hours, note, date] of cases) {
             it(`${copy}, ${name}`, () => {
                 const expected = appChange(hours, note, date)
@@ -430,10 +432,60 @@ describe('every copy of the changed hours rule agrees with the app', () => {
                 for (const [starts_at, ends_at] of shifts) {
                     expect(touches({ starts_at, ends_at }, got))
                         .toEqual(appTouches({ starts_at, ends_at }, expected))
+                    expect(copyNote(got, touches({ starts_at, ends_at }, got)))
+                        .toBe(appNote(expected, appTouches({ starts_at, ends_at }, expected)))
                 }
             })
         }
     }
+})
+
+// What the calendar event says on a changed day: the title and the note.
+describe('the calendar text for a changed day', () => {
+    const week = { 1: { open: '12:00', close: '23:00' } }
+    const on = note => feedChange(week, note, '2026-08-24')
+    const text = (starts_at, ends_at, note) => changedShiftText({ starts_at, ends_at }, on(note))
+    const early = { opens_at: '12:00', closes_at: '17:00' }
+
+    it('names the close on a closing shift of a day that closes early', () => {
+        expect(text('17:00:00', '23:00:00', early)).toEqual({
+            summarySuffix: ' (closes 17:00)',
+            note: 'Different hours this day: the restaurant closes at 17:00. Check your finishing time.',
+        })
+    })
+
+    it('names the open on an opening shift of a day that opens late', () => {
+        expect(text('12:00:00', '16:00:00', { opens_at: '14:00', closes_at: '23:00' })).toEqual({
+            summarySuffix: ' (opens 14:00)',
+            note: 'Different hours this day: the restaurant opens at 14:00. Check your starting time.',
+        })
+    })
+
+    it('names both when the shift reaches both', () => {
+        expect(text('09:00:00', '23:00:00', { opens_at: '10:00', closes_at: '17:00' })).toEqual({
+            summarySuffix: ' (opens 10:00, closes 17:00)',
+            note: 'Different hours this day: the restaurant opens at 10:00 and closes at 17:00. Check your times.',
+        })
+    })
+
+    it('leaves a lunch shift on a day that closes early alone', () => {
+        expect(text('12:00:00', '14:00:00', early)).toEqual({ summarySuffix: '', note: '' })
+    })
+
+    it('leaves a closed day and a normal day alone', () => {
+        expect(text('17:00:00', '23:00:00', { is_closed: true })).toEqual({ summarySuffix: '', note: '' })
+        expect(text('17:00:00', '23:00:00', null)).toEqual({ summarySuffix: '', note: '' })
+    })
+
+    it('reads a close past midnight as later, with the shift to the end', () => {
+        expect(text('17:00:00', '01:00:00', { opens_at: '12:00', closes_at: '01:00' }).summarySuffix)
+            .toBe(' (closes 01:00)')
+    })
+
+    it('never prints the usual hours', () => {
+        const { note, summarySuffix } = text('17:00:00', '23:00:00', early)
+        expect(note + summarySuffix).not.toMatch(/23:00|usual/)
+    })
 })
 
 // Each copy carries the ten Irish public holidays too, because a function
