@@ -162,6 +162,17 @@ describe('weekTable', () => {
         expect(t.storeHours[2]).toBe('')
     })
 
+    it('says a weekday closed every week is closed, unless a note opens it', () => {
+        const day = new Date(DATES[2] + 'T00:00:00').getDay()
+        const closed = { ...openingHours, [day]: { closed: true } }
+        expect(build({ openingHours: closed }).storeHours[2]).toBe('Closed')
+        expect(build({ openingHours: closed }).storeHours[1]).toBe('09:00 to 21:00')
+        const opened = build({
+            openingHours: closed, dayNotes: [{ note_date: DATES[2], opens_at: '10:00', closes_at: '16:00' }],
+        })
+        expect(opened.storeHours[2]).toBe('10:00 to 16:00')
+    })
+
     it('says a closed day is closed', () => {
         const t = build({ dayNotes: [{ note_date: DATES[2], is_closed: true }] })
         expect(t.storeHours[2]).toBe('Closed')

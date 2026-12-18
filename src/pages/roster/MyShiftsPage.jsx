@@ -10,7 +10,7 @@ import ErrorBanner from '@/components/ui/ErrorBanner'
 import Notice from '@/components/ui/Notice'
 import PageHeader from '@/components/ui/PageHeader'
 import {
-    hoursForDate, endLabel, shortTime, breakLabel, fmtHours, shiftHours, weekRows, toTime, staffWeekRange,
+    hoursForDate, isClosedWeekday, endLabel, shortTime, breakLabel, fmtHours, shiftHours, weekRows, toTime, staffWeekRange,
 } from '@/lib/roster'
 import { weekSpan, freeEnds, dayShape } from '@/lib/presence'
 import { wholeDayOn } from '@/lib/absences'
@@ -366,7 +366,9 @@ export default function MyShiftsPage() {
     const mateOf = id => colleagues.find(c => c.id === id) || null
     const nameOf = id => mateOf(id)?.full_name || 'Somebody'
     const colourOf = id => mateOf(id)?.position_colour || NO_COLOUR
-    const closedOn = d => !!noteFor(d)?.is_closed
+    // Shut by a note, or a weekday marked closed every week that nothing has
+    // opened for.
+    const closedOn = d => !!noteFor(d)?.is_closed || (!hoursOn(d) && isClosedWeekday(openingHours, d))
     const awayOn = (id, d) => !!wholeDayOn(absences, id, d)
 
     // Hours somebody was given off after the week went out, that nobody has
@@ -656,6 +658,7 @@ export default function MyShiftsPage() {
                     othersOn={othersOn}
                     noteFor={noteFor}
                     hoursOn={hoursOn}
+                    closedOn={closedOn}
                     nameOf={nameOf}
                     colourOf={colourOf}
                     onOpenShift={openShift}
@@ -816,7 +819,7 @@ export default function MyShiftsPage() {
 // there is nothing here a wide screen does differently. The one view that is
 // the same shape everywhere.
 function MyWeek({
-    dates, today, mineOn, othersOn, noteFor, hoursOn, nameOf, colourOf, onOpenShift, asksOn,
+    dates, today, mineOn, othersOn, noteFor, hoursOn, closedOn, nameOf, colourOf, onOpenShift, asksOn,
 }) {
     return (
         <div className="space-y-3">
@@ -836,9 +839,9 @@ function MyWeek({
                     <div
                         key={d}
                         className={`${cardEdge} overflow-hidden ${
-                            note?.is_closed ? 'bg-red-50' : working.length ? 'bg-white' : 'bg-gray-50'
+                            closedOn(d) ? 'bg-red-50' : working.length ? 'bg-white' : 'bg-gray-50'
                         }`}
-                        style={holiday && !note?.is_closed ? { backgroundColor: BANK_HOLIDAY_WASH } : undefined}
+                        style={holiday && !closedOn(d) ? { backgroundColor: BANK_HOLIDAY_WASH } : undefined}
                     >
                         <div className={`px-4 py-2 flex flex-wrap items-center justify-between gap-2 border-b ${
                             isToday ? 'bg-accent-light border-accent/30' : 'bg-white/60 border-border'
@@ -856,7 +859,7 @@ function MyWeek({
                                 )}
                             </span>
                             <span className="text-xs text-muted">
-                                {note?.is_closed
+                                {closedOn(d)
                                     ? 'Restaurant closed'
                                     : hours
                                         ? `Open ${hours.open} to ${hours.close}`
@@ -967,13 +970,18 @@ function DayCard({
                 </span>
             </p>
 
-            {closedOn(date) ? (
-                <p className="text-sm text-red-700 mt-1">The restaurant is closed.</p>
-            ) : theirs.length === 0 ? (
+            {/* Shut, but somebody is rostered anyway: say so above their
+                shifts rather than hiding them, the same as the week view. */}
+            {closedOn(date) && (
+                <p className="text-sm text-red-700 mt-1">
+                    {theirs.length > 0 ? 'The restaurant is closed this day.' : 'The restaurant is closed.'}
+                </p>
+            )}
+            {theirs.length === 0 ? (closedOn(date) ? null : (
                 <p className="text-sm text-muted mt-1">
                     {awayOn(employeeId, date) ? AWAY.label + ' all day.' : 'Not working. Free all day.'}
                 </p>
-            ) : (
+            )) : (
                 <>
                     {theirs.map(s => (
                         <p key={s.id} className="text-lg font-bold text-gray-900 mt-1">

@@ -6,7 +6,7 @@ import { useRestaurant } from '@/context/restaurant'
 import { friendlyError } from '@/lib/errors'
 import { BANK_HOLIDAY } from '@/lib/roster'
 import { WEEKDAY_NAMES } from '@/lib/dates'
-import { modalFooter, removeButton, primaryButton, secondaryButton, rowButton } from '@/lib/controlStyles'
+import { modalFooter, removeButton, primaryButton, secondaryButton, rowButton, checkbox } from '@/lib/controlStyles'
 import ModalSection from '@/components/ui/ModalSection'
 import ErrorBanner from '@/components/ui/ErrorBanner'
 
@@ -18,9 +18,11 @@ import ErrorBanner from '@/components/ui/ErrorBanner'
 // running past them is the one that prints as "Closing" rather than as a time
 // somebody could pack up on.
 //
-// A day left empty means the store does not normally open. Nothing is marked
-// against a day with no hours, which is the right answer: better to mark
-// nothing than to mark the wrong thing.
+// Every weekday has to be answered: either its opening and closing times, or
+// "Closed every week", and Save waits until all seven are. A day left empty used
+// to mean the store does not normally open, which could not be told apart from a
+// day nobody had got to, so the roster could not say whether a one off opening
+// was unusual. A closed day is stored as { closed: true } under its weekday.
 //
 // This is the usual week plus one set of bank holiday hours, since every bank
 // holiday opens the same here and a date somebody has to remember to fill in
@@ -37,6 +39,7 @@ export default function OpeningHoursModal({ onClose }) {
         return WEEKDAY_NAMES.map((_, i) => ({
             open: stored[String(i)]?.open || '',
             close: stored[String(i)]?.close || '',
+            closed: stored[String(i)]?.closed === true,
         }))
     })
     // One setting for every bank holiday rather than a date to fill in each
@@ -54,30 +57,39 @@ export default function OpeningHoursModal({ onClose }) {
         setHours(prev => prev.map((d, i) => (i === index ? { ...d, [field]: value } : d)))
     }
 
-    // Copying the first day that has anything in it down the week. Most
-    // restaurants open at the same time five or six days out of seven, and
-    // typing fourteen times to find that out is a poor first impression.
+    // Copying the first day that has hours down the week. Most restaurants
+    // open at the same time five or six days out of seven, and typing fourteen
+    // times to find that out is a poor first impression. Only the days that
+    // have not been answered are filled, never one marked closed.
     function copyDown() {
-        const source = hours.find(d => d.open && d.close)
+        const source = hours.find(d => !d.closed && d.open && d.close)
         if (!source) return
-        setHours(hours.map(d => (d.open || d.close ? d : { ...source })))
+        setHours(hours.map(d => (d.closed || d.open || d.close
+            ? d
+            : { open: source.open, close: source.close, closed: false })))
     }
 
-    const problem = hours.some(d => (d.open && !d.close) || (!d.open && d.close))
+    const half = hours.some(d => !d.closed && ((d.open && !d.close) || (!d.open && d.close)))
         || (!!bank.open !== !!bank.close)
-        ? 'A day needs both an opening and a closing time, or neither.'
-        : null
+    const undecided = hours.some(d => !d.closed && !d.open && !d.close)
+    const problem = half
+        ? 'A day needs both an opening and a closing time.'
+        : undecided
+            ? 'Give every day its hours, or tick Closed every week.'
+            : null
 
     async function save() {
         if (problem) return
         setSaving(true)
         setError('')
 
-        // Empty days are stored as nothing rather than as empty strings, so the
-        // roster can ask whether a day has hours and get a straight answer.
+        // A closed day keeps no times, so a day that was closed and is not any
+        // more cannot bring old ones back, and the roster gets a straight
+        // answer: hours, or closed.
         const payload = {}
         hours.forEach((d, i) => {
-            if (d.open && d.close) payload[String(i)] = { open: d.open, close: d.close }
+            if (d.closed) payload[String(i)] = { closed: true }
+            else if (d.open && d.close) payload[String(i)] = { open: d.open, close: d.close }
         })
         if (bank.open && bank.close) payload[BANK_HOLIDAY] = { open: bank.open, close: bank.close }
 
@@ -101,53 +113,55 @@ export default function OpeningHoursModal({ onClose }) {
             <div>
                 <ModalSection
                     title="The usual week"
-                    description="The roster uses this to mark opening and closing shifts, and to print Closing instead of a time on anything that runs past the end of the day. Days that differ, like Christmas, go under Special days."
+                    description="The roster uses this to mark opening and closing shifts, and to print Closing instead of a time on anything that runs past the end of the day. Give every day its hours, or tick Closed every week. Days that differ, like Christmas, go under Special days."
                 >
 
                 {error && <ErrorBanner className="mb-4">{error}</ErrorBanner>}
 
                 <div className="space-y-3 sm:space-y-2 mb-4">
                     {WEEKDAY_NAMES.map((day, i) => (
-                        <div key={day} className="flex flex-wrap items-center gap-2">
-                            {/* The day sits over its own times on a phone
-                                rather than beside them.
-
-                                Three letters in a 38 pixel column, a "to" and a
-                                remove left the two time boxes 89 pixels each
-                                out of the 305 a row has. They fit, but only
-                                just, and only while nothing else is ever added
-                                to the row. Given the line to itself the name
-                                can be the whole word, and each box goes to
-                                about 112. */}
-                            <span className="w-full sm:w-24 flex-shrink-0 text-sm text-gray-700">
+                        <div key={day} className="flex flex-wrap items-start gap-x-2 gap-y-1.5">
+                            {/* The day sits over its own times on a phone, and
+                                beside them from the small breakpoint up. The
+                                Closed tick goes under the times at every width
+                                rather than beside them: a tick and its words
+                                took about 170 pixels of a row, which left the
+                                two time boxes too narrow to read "Not set". */}
+                            <span className="w-full sm:w-24 flex-shrink-0 text-sm text-gray-700 sm:pt-2">
                                 {day}
                             </span>
-                            <TimeField
-                                value={hours[i].open}
-                                onChange={v => set(i, "open", v)}
-                                compact
-                                className="flex-1 min-w-0"
-                                placeholder="Not set"
-                                aria-label={`${day} opens`}
-                                />
-                            <span className="text-muted text-sm">to</span>
-                            <TimeField
-                                value={hours[i].close}
-                                onChange={v => set(i, "close", v)}
-                                compact
-                                className="flex-1 min-w-0"
-                                placeholder="Not set"
-                                aria-label={`${day} closes`}
-                                />
-                            <button
-                                type="button"
-                                onClick={() => { set(i, 'open', ''); set(i, 'close', '') }}
-                                className={removeButton}
-                                aria-label={`Mark ${day} as closed`}
-                                title="Not open this day"
-                            >
-                                ×
-                            </button>
+                            <div className="w-full sm:w-auto sm:flex-1 min-w-0 space-y-1.5">
+                                {!hours[i].closed && (
+                                    <div className="flex items-center gap-2">
+                                        <TimeField
+                                            value={hours[i].open}
+                                            onChange={v => set(i, "open", v)}
+                                            compact
+                                            className="flex-1 min-w-0"
+                                            placeholder="Not set"
+                                            aria-label={`${day} opens`}
+                                            />
+                                        <span className="text-muted text-sm">to</span>
+                                        <TimeField
+                                            value={hours[i].close}
+                                            onChange={v => set(i, "close", v)}
+                                            compact
+                                            className="flex-1 min-w-0"
+                                            placeholder="Not set"
+                                            aria-label={`${day} closes`}
+                                            />
+                                    </div>
+                                )}
+                                <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={hours[i].closed}
+                                        onChange={e => set(i, 'closed', e.target.checked)}
+                                        className={checkbox}
+                                    />
+                                    Closed every week
+                                </label>
+                            </div>
                         </div>
                     ))}
                 </div>
@@ -164,7 +178,7 @@ export default function OpeningHoursModal({ onClose }) {
 
                 <ModalSection
                     title="Bank holidays"
-                    description="One setting for all of them. Every bank holiday uses these hours automatically, and so does any other day you tick as a bank holiday on the roster. Leave empty to use the usual hours."
+                    description="One setting for all of them. Every bank holiday uses these hours automatically, unless it falls on a day closed every week, and so does any day you tick as a bank holiday on the roster. Leave empty to use the usual hours."
                 >
                     <div className="flex items-center gap-2">
                         <TimeField

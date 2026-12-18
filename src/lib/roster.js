@@ -164,6 +164,28 @@ export function hoursForDay(openingHours, date) {
     return day
 }
 
+// Is this weekday marked "Closed every week"? That is stored as { closed: true }
+// under the weekday's key, which hoursForDay already reads as no hours.
+export function isClosedWeekday(openingHours, date) {
+    if (!openingHours || !date) return false
+    return openingHours[String(new Date(date + 'T00:00:00').getDay())]?.closed === true
+}
+
+// Has every weekday been given hours or marked closed?
+//
+// A restaurant that has not finished the Opening hours dialog gets a notice on
+// the roster until it does. A day counts when it has an opening and a closing
+// time, or is marked closed every week. The bank holiday key is optional.
+export function openingHoursComplete(openingHours) {
+    if (!openingHours) return false
+    for (let i = 0; i < 7; i++) {
+        const day = openingHours[String(i)]
+        const hasHours = Boolean(day?.open) && Boolean(day?.close)
+        if (!hasHours && day?.closed !== true) return false
+    }
+    return true
+}
+
 // Does this shift start before the doors open, or finish after they shut?
 //
 // Both are worth marking. An opening shift is somebody letting themselves in to
@@ -314,6 +336,10 @@ export const BANK_HOLIDAY = 'bh'
 // is a day that is not a public holiday and is being run like one, which is the
 // only thing left that nobody can work out from a calendar.
 //
+// **A weekday that is closed every week wins over the calendar.** A public
+// holiday on a Monday that is never open stays closed, and only opens on the
+// bank holiday hours when the day itself was ticked as one. His call, 18 Dec.
+//
 // It does nothing at all until the bank holiday hours are set, which is what
 // makes it safe to apply on its own: a restaurant that never filled them in
 // keeps exactly the hours it had.
@@ -324,7 +350,10 @@ export function hoursForDate(openingHours, dayNote, date) {
         return { open: shortTime(dayNote.opens_at), close: shortTime(dayNote.closes_at) }
     }
 
-    if (dayNote?.is_bank_holiday || isBankHoliday(date)) {
+    // A weekday marked closed every week stays closed on a public holiday that
+    // only the calendar knows about. It opens on the bank holiday hours only
+    // when somebody ticked the day as one, which is a choice made in Options.
+    if (dayNote?.is_bank_holiday || (isBankHoliday(date) && !isClosedWeekday(openingHours, date))) {
         const bh = openingHours?.[BANK_HOLIDAY]
         if (bh?.open && bh?.close) return { open: bh.open, close: bh.close }
         // A bank holiday with no bank holiday hours set. The usual day is a
@@ -352,12 +381,17 @@ export function hoursForDate(openingHours, dayNote, date) {
 // runs all three.
 export function hoursChange(openingHours, dayNote, date) {
     const usual = hoursForDay(openingHours, date)
+    const usuallyClosed = isClosedWeekday(openingHours, date)
     if (dayNote?.is_closed) {
-        return { hours: null, usual, opening: null, closing: null, closed: true }
+        return { hours: null, usual, opening: null, closing: null, closed: true, usuallyClosed }
     }
 
     const hours = hoursForDate(openingHours, dayNote, date)
-    const none = { hours, usual, opening: null, closing: null, closed: false }
+    const none = { hours, usual, opening: null, closing: null, closed: false, usuallyClosed }
+    // A day that is never open and opens anyway, for a one off or a bank
+    // holiday, is all change: both ends are marked and shiftTouchesChange
+    // measures against the day's own hours only.
+    if (usuallyClosed && hours) return { ...none, opening: 'earlier', closing: 'later' }
     if (!hours || !usual) return none
 
     const opensDiff = toMinutes(hours.open) - toMinutes(usual.open)
@@ -379,11 +413,20 @@ export function hoursChange(openingHours, dayNote, date) {
 // left alone.
 export function shiftTouchesChange(shift, change) {
     const none = { opening: false, closing: false }
-    if (!change?.hours || !change?.usual) return none
+    if (!change?.hours) return none
     // A start that is not there yet, a box cleared in the shift dialog, reads
     // as -1, which is before any opening time. It is not on the changed time,
     // it is not a time at all.
     const start = toMinutes(shift?.starts_at)
+    // A usually closed day has no usual hours to compare with, so the day's own
+    // hours are the only ones that count.
+    if (change.usuallyClosed) {
+        return {
+            opening: start >= 0 && start <= toMinutes(change.hours.open),
+            closing: endMinutes(shift) >= closeMinutes(change.hours),
+        }
+    }
+    if (!change.usual) return none
     return {
         opening: Boolean(change.opening) && start >= 0
             && start <= Math.max(toMinutes(change.hours.open), toMinutes(change.usual.open)),

@@ -16,7 +16,7 @@ import {
 } from '@/lib/team'
 import { fullDayRun, fullDayWords, closedTheNightBefore } from '@/lib/workRun'
 import {
-    hoursForDate, hoursChange, totals, publishState, findOverlaps, fmtHours, shortTime, breakFor, shiftHours, publishQuestion,
+    hoursForDate, hoursChange, openingHoursComplete, totals, publishState, findOverlaps, fmtHours, shortTime, breakFor, shiftHours, publishQuestion,
 } from '@/lib/roster'
 import { checkWeek, findingsByEmployee, aboutThisWeek, overlapFindings } from '@/lib/workRules'
 import { openGaps, cannotAnswer } from '@/lib/timeOff'
@@ -885,6 +885,28 @@ export default function RosterPage() {
                 </ErrorBanner>
             )}
 
+            {/* Until every weekday has hours or is marked closed, the roster
+                cannot tell an opening or closing shift from any other, or a
+                changed day from a usual one. Only for whoever can open the
+                dialog; staff never see it. */}
+            {configures && activeRestaurant && !openingHoursComplete(activeRestaurant.opening_hours) && (
+                <Notice tone="warn" className="mb-3">
+                    <p className="font-semibold mb-1">Set the opening hours</p>
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                        <span className="text-xs text-amber-800">
+                            The roster cannot tell opening and closing shifts until every day has its hours, or is marked closed.
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => setSettingsOpen('hours')}
+                            className={primaryButton('sm')}
+                        >
+                            Set the opening hours
+                        </button>
+                    </div>
+                </Notice>
+            )}
+
             {/* Day tabs. */}
             {view === 'day' && <>
             <div className="flex gap-1 mb-4 overflow-x-auto">
@@ -933,7 +955,7 @@ export default function RosterPage() {
                                         : 'opacity-80'
                                 }`}
                             >
-                                {note?.is_closed
+                                {note?.is_closed || (change.usuallyClosed && !tabHours)
                                     ? 'Closed'
                                     : tabHours ? `${tabTime(tabHours.open)}-\u200B${tabTime(tabHours.close)}` : '—'}
                             </span>
@@ -960,7 +982,7 @@ export default function RosterPage() {
                             }`}
                         >
                             {dayChanged && <ChangedHoursMark />}
-                            {noteFor(date)?.is_closed
+                            {noteFor(date)?.is_closed || (dayChange.usuallyClosed && !dayHours)
                                 ? 'Restaurant closed'
                                 : dayHours
                                     ? `Open ${shortTime(dayHours.open)} to ${shortTime(dayHours.close)}`

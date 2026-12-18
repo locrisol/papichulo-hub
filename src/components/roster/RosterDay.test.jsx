@@ -9,8 +9,8 @@ const OPENING = { 0: usual, 1: usual, 2: usual, 3: usual, 4: usual, 5: usual, 6:
 const ana = { id: 'ana', full_name: 'Ana', position_id: 'p1' }
 const DATE = '2026-12-17'
 
-function draw(note, shifts = []) {
-    const change = hoursChange(OPENING, note, DATE)
+function draw(note, shifts = [], opening = OPENING) {
+    const change = hoursChange(opening, note, DATE)
     return render(
         <RosterDay
             employees={[ana]}
@@ -83,5 +83,23 @@ describe('the day view on a day with different hours', () => {
         const block = screen.getByRole('button', { name: /17:00 to Closing/ })
         expect(block.className).toContain('ring-amber-400')
         expect(block.className).not.toContain('ring-[#7C3AED]')
+    })
+})
+
+describe('the day view on a weekday closed every week', () => {
+    // 17 December 2026 is a Thursday.
+    const CLOSED = { ...OPENING, 4: { closed: true } }
+
+    it('says the restaurant is closed, in red', () => {
+        draw(null, [], CLOSED)
+        expect(screen.getByText('The restaurant is closed this day. Anyone rostered here is coming in anyway.'))
+            .toBeInTheDocument()
+        expect(screen.queryByText(/Different hours today/)).not.toBeInTheDocument()
+    })
+
+    it('says different hours instead when a note opens it', () => {
+        draw({ note_date: DATE, opens_at: '10:00', closes_at: '17:00' }, [], CLOSED)
+        expect(screen.queryByText(/The restaurant is closed this day/)).not.toBeInTheDocument()
+        expect(screen.getByText('Different hours today: opens 10:00, closes 17:00.')).toBeInTheDocument()
     })
 })

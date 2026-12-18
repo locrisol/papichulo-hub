@@ -13,7 +13,7 @@ const shift = (id, date, starts, ends) => ({
     id, employee_id: 'ana', shift_date: date, starts_at: `${starts}:00`, ends_at: `${ends}:00`, break_minutes: 0,
 })
 
-function draw({ dayNotes = [], shifts = [] } = {}) {
+function draw({ dayNotes = [], shifts = [], openingHours = OPENING } = {}) {
     return render(
         <RosterWeek
             dates={DATES}
@@ -21,7 +21,7 @@ function draw({ dayNotes = [], shifts = [] } = {}) {
             shifts={shifts}
             positions={[]}
             dayNotes={dayNotes}
-            openingHours={OPENING}
+            openingHours={openingHours}
             absences={[]}
             today="2026-12-14"
         />,
@@ -60,6 +60,27 @@ describe('the opening hours row on the week', () => {
         const cell = within(hoursRow()).getByText('Closed').closest('td')
         expect(cell).toHaveClass('bg-red-100')
         expect(hoursRow().querySelector('[data-changed-hours-mark]')).toBeNull()
+    })
+})
+
+// Thursday 17 December is closed every week.
+describe('a weekday closed every week', () => {
+    const CLOSED = { ...OPENING, 4: { closed: true } }
+
+    it('prints Closed in red, with no hours and no diamond', () => {
+        draw({ openingHours: CLOSED })
+        const cell = within(hoursRow()).getByText('Closed').closest('td')
+        expect(cell).toHaveClass('bg-red-100')
+        expect(within(hoursRow()).getAllByText('09:00 to 23:00')).toHaveLength(6)
+        expect(hoursRow().querySelector('[data-changed-hours-mark]')).toBeNull()
+    })
+
+    it('shows the hours with the violet mark when a note opens it for the day', () => {
+        const note = { note_date: '2026-12-17', opens_at: '10:00', closes_at: '17:00' }
+        draw({ openingHours: CLOSED, dayNotes: [note] })
+        expect(within(hoursRow()).queryByText('Closed')).not.toBeInTheDocument()
+        expect(within(hoursRow()).getByText('10:00', { exact: false })).toBeInTheDocument()
+        expect(hoursRow().querySelectorAll('[data-changed-hours-mark]')).toHaveLength(1)
     })
 })
 

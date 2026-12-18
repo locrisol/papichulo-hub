@@ -150,7 +150,9 @@ export default function RosterDay({
     const extraRows = extraLanes(extras)
     const looseExtras = extras.filter(e => !e.time)
 
-    const closed = dayNote?.is_closed
+    // Shut by a note, or a weekday marked closed every week that nothing has
+    // opened for. Both look and read the same on the day.
+    const closed = dayNote?.is_closed || Boolean(change?.usuallyClosed && !dayHours)
     // The date decides this now, and the tick only adds to it. Somebody had to
     // remember to tick the October bank holiday for the day to know it was one,
     // and a day nobody ticked looked like an ordinary Monday.
@@ -315,7 +317,7 @@ export default function RosterDay({
                         its own now, so the old sentence about nobody having
                         marked it was saying the opposite of what happens. */}
                     {closed
-                        ? 'The restaurant is closed this day. Anyone rostered here is coming in anyway.'
+                        ? `${bankHoliday ? `${bankHoliday.name}. ` : ''}The restaurant is closed this day. Anyone rostered here is coming in anyway.`
                         : `${bankHoliday.name}.${dayHours
                             ? ` The restaurant is open ${dayHours.open} to ${dayHours.close}.`
                             : ''}`}

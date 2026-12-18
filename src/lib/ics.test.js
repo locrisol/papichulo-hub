@@ -355,6 +355,11 @@ describe('every copy of the opening hours rule agrees with the app', () => {
         ['a half filled override', week, { opens_at: '14:00' }, '2026-08-24'],
         ['no hours at all', null, null, '2026-08-24'],
         ['a bank holiday with no bank holiday hours', { 1: { open: '09:00', close: '17:00' } }, { is_bank_holiday: true }, '2026-08-24'],
+        ['a day closed every week', { 0: { closed: true }, 1: { open: '09:00', close: '17:00' } }, null, '2026-08-23'],
+        // Closed every week wins over a public holiday the calendar alone knows
+        // about, and opens on the bank holiday hours only when ticked.
+        ['a closed weekday on a calendar bank holiday', { 1: { closed: true }, bh: { open: '12:00', close: '18:00' } }, null, '2026-10-26'],
+        ['a closed weekday on a ticked bank holiday', { 1: { closed: true }, bh: { open: '12:00', close: '18:00' } }, { is_bank_holiday: true }, '2026-10-26'],
         // The ten public holidays are worked out from the date, so a bank
         // holiday nobody ticked still opens on its own hours. The feed only
         // read the tick, so on 26 October the roster said Closing and the
@@ -385,6 +390,8 @@ describe('every copy of the changed hours rule agrees with the app', () => {
         bh: { open: '12:00', close: '18:00' },
     }
     const same = { 1: { open: '12:00', close: '23:00' }, bh: { open: '12:00', close: '23:00' } }
+    // Sunday (23 August) is closed every week.
+    const closedSunday = { 0: { closed: true }, 1: { open: '12:00', close: '23:00' }, bh: { open: '12:00', close: '18:00' } }
 
     const cases = [
         ['an ordinary day', week, null, '2026-08-24'],
@@ -399,6 +406,13 @@ describe('every copy of the changed hours rule agrees with the app', () => {
         ['a bank holiday on the weekday hours', same, null, '2026-10-26'],
         ['no hours at all', null, null, '2026-08-24'],
         ['a weekday with no hours', week, { opens_at: '10:00', closes_at: '17:00' }, '2026-08-25'],
+        ['a day closed every week', closedSunday, null, '2026-08-23'],
+        ['a day closed every week, opened for the day', closedSunday, { opens_at: '10:00', closes_at: '17:00' }, '2026-08-23'],
+        ['a day closed every week, opened past midnight', closedSunday, { opens_at: '18:00', closes_at: '01:00' }, '2026-08-23'],
+        ['a day closed every week, on a ticked bank holiday', closedSunday, { is_bank_holiday: true }, '2026-08-23'],
+        ['a day closed every week, closed by a note', closedSunday, { is_closed: true }, '2026-08-23'],
+        ['a closed weekday on a calendar bank holiday', { 1: { closed: true }, bh: { open: '12:00', close: '18:00' } }, null, '2026-10-26'],
+        ['a closed weekday on a ticked bank holiday', { 1: { closed: true }, bh: { open: '12:00', close: '18:00' } }, { is_bank_holiday: true }, '2026-10-26'],
     ]
     const shifts = [
         ['09:30:00', '17:00:00'], ['10:00:00', '16:59:00'], ['12:00:00', '17:00:00'],

@@ -26,7 +26,10 @@ export function hoursForDate(openingHours, dayNote, date) {
     if (dayNote?.opens_at && dayNote?.closes_at) {
         return { open: String(dayNote.opens_at).slice(0, 5), close: String(dayNote.closes_at).slice(0, 5) }
     }
-    if (dayNote?.is_bank_holiday || bankHolidayOn(date)) {
+    // A weekday closed every week stays closed on a public holiday that only
+    // the calendar knows about; a ticked day still opens on the bank holiday hours.
+    const key = String(new Date(`${date}T00:00:00Z`).getUTCDay())
+    if (dayNote?.is_bank_holiday || (bankHolidayOn(date) && openingHours?.[key]?.closed !== true)) {
         const bh = openingHours?.bh
         if (bh?.open && bh?.close) return { open: bh.open, close: bh.close }
     }
@@ -56,12 +59,15 @@ export function closesStore(shift, dayHours) {
 // it belongs to, so 01:00 against 23:00 is later.
 export function hoursChange(openingHours, dayNote, date) {
     const usual = weekdayHours(openingHours, date)
+    const usuallyClosed = openingHours?.[String(new Date(`${date}T00:00:00Z`).getUTCDay())]?.closed === true
     if (dayNote?.is_closed) {
-        return { hours: null, usual, opening: null, closing: null, closed: true }
+        return { hours: null, usual, opening: null, closing: null, closed: true, usuallyClosed }
     }
 
     const hours = hoursForDate(openingHours, dayNote, date)
-    const none = { hours, usual, opening: null, closing: null, closed: false }
+    const none = { hours, usual, opening: null, closing: null, closed: false, usuallyClosed }
+    // A weekday marked closed every week that opens anyway is all change.
+    if (usuallyClosed && hours) return { ...none, opening: 'earlier', closing: 'later' }
     if (!hours || !usual) return none
 
     const opensDiff = minutes(hours.open) - minutes(usual.open)
@@ -78,7 +84,15 @@ export function hoursChange(openingHours, dayNote, date) {
 // after the earlier of the two closes.
 export function shiftTouchesChange(shift, change) {
     const none = { opening: false, closing: false }
-    if (!change?.hours || !change?.usual) return none
+    if (!change?.hours) return none
+    // A usually closed day has no usual hours, so only the day's own count.
+    if (change.usuallyClosed) {
+        return {
+            opening: minutes(shift.starts_at) <= minutes(change.hours.open),
+            closing: endAt(shift) >= closeAt(change.hours),
+        }
+    }
+    if (!change.usual) return none
     return {
         opening: Boolean(change.opening)
             && minutes(shift.starts_at) <= Math.max(minutes(change.hours.open), minutes(change.usual.open)),

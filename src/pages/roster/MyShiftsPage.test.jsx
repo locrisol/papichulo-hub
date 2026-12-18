@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { mockSupabase, makeQuery, renderWithRouter, tableOf } from '@/test/helpers'
-import { todayISO, weekStartOf, addDays } from '@/lib/dates'
+import { todayISO, weekStartOf, addDays, fullDate } from '@/lib/dates'
 
 // My shifts, the page every employee lands on. Staff are refused the
 // restaurants table and the employees table, because both rows carry things
@@ -407,5 +407,41 @@ describe('an ask that fails to send', () => {
         await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
         fireEvent.click(screen.getByRole('button', { name: 'Ask somebody to take this shift' }))
         expect(within(await screen.findByRole('dialog')).queryByRole('alert')).toBeNull()
+    })
+})
+
+// A day the restaurant is shut, by its weekday, with somebody rostered anyway.
+describe('the day card on a weekday closed every week', () => {
+    const monday = addDays(weekStartOf(todayISO()), 1)
+    const bens = {
+        id: 's5', restaurant_id: 'r1', employee_id: 'e2', shift_date: monday,
+        starts_at: '12:00:00', ends_at: '20:00:00', break_minutes: 30, published_at: '2026-09-01T10:00:00Z',
+    }
+
+    async function pickOnMonday(name, rosterShifts) {
+        tables({
+            staff_restaurants: {
+                data: { opening_hours: { ...EVERY_DAY, 1: { closed: true } }, break_rules: [], roster_rules: {}, watch_city_events: true },
+                error: null,
+            },
+        })
+        const plain = db.from
+        db.from = vi.fn(table => (table === 'roster_published' ? filtered(rosterShifts) : plain(table)))
+        renderWithRouter(<MyShiftsPage />)
+        fireEvent.click(await screen.findByRole('button', { name: 'Everyone' }))
+        fireEvent.click(await screen.findByRole('button', { name: `${name}, ${fullDate(monday)}` }))
+    }
+
+    it('shows who is rostered, with the closed line above and the ask button', async () => {
+        await pickOnMonday('Ben Test', [bens])
+        expect(await screen.findByText('The restaurant is closed this day.')).toBeInTheDocument()
+        expect(screen.getByText('12:00 to 20:00')).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Ask for this shift' })).toBeInTheDocument()
+    })
+
+    it('says only that it is closed when nobody is rostered', async () => {
+        await pickOnMonday('Ana Test', [bens])
+        expect(await screen.findByText('The restaurant is closed.')).toBeInTheDocument()
+        expect(screen.queryByText('Not working. Free all day.')).not.toBeInTheDocument()
     })
 })

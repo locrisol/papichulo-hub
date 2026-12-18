@@ -11,7 +11,7 @@
 import { dayState, availabilityOn, availabilityStart } from '@/lib/availability'
 import { fullDate, shortDate, DAY_NAMES } from '@/lib/dates'
 import {
-    weekRows, dayTotals, endLabel, shortTime, dayBreakLabels, fmtHours, hoursForDate, shiftEdges,
+    weekRows, dayTotals, endLabel, shortTime, dayBreakLabels, fmtHours, hoursForDate, isClosedWeekday, shiftEdges,
 } from '@/lib/roster'
 import { wholeDaysOn, holidayHoursInWeek } from '@/lib/absences'
 import { extraLabel, whatIsOn } from '@/lib/dayExtras'
@@ -82,6 +82,7 @@ export function weekTable({
         const note = noteFor(d)
         if (note?.is_closed) return 'Closed'
         const hours = hoursFor(d)
+        if (!hours && isClosedWeekday(openingHours, d)) return 'Closed'
         return hours ? `${hours.open} to ${hours.close}` : ''
     })
 

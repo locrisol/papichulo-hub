@@ -236,6 +236,9 @@ export default function RosterWeek({
                             const holiday = bankHolidayFor(d, note)
                             const change = hoursChange(openingHours, note, d)
                             const changed = Boolean(change.opening || change.closing)
+                            // Shut by a note, or a weekday marked closed every
+                            // week that nothing has opened for.
+                            const shut = note?.is_closed || (change.usuallyClosed && !hours)
                             // One line, in the day's own hours, with the end
                             // that moved in bold and the other left plain. The
                             // violet wins over the bank holiday gold on this
@@ -246,15 +249,15 @@ export default function RosterWeek({
                                 <td
                                     key={d}
                                     className={`${cell} text-center text-sm font-semibold border-slate-200 ${
-                                        note?.is_closed
+                                        shut
                                             ? 'bg-red-100 text-red-800'
                                             : changed ? changedHours.cell : 'text-gray-900'
                                     }`}
-                                    style={holiday && !note?.is_closed && !changed
+                                    style={holiday && !shut && !changed
                                         ? { backgroundColor: BANK_HOLIDAY_WASH }
                                         : undefined}
                                 >
-                                    {note?.is_closed
+                                    {shut
                                         ? 'Closed'
                                         : changed && hours
                                             ? (
@@ -607,7 +610,7 @@ export default function RosterWeek({
                                                     : {}),
                                             }}
                                             className={`${cell} group/cell text-center ${
-                                                note?.is_closed ? 'bg-red-50' : day.date === today ? 'bg-accent-light/40' : ''
+                                                note?.is_closed || (change.usuallyClosed && !hours) ? 'bg-red-50' : day.date === today ? 'bg-accent-light/40' : ''
                                             }`}
                                         >
                                             {/* The hours they can work, above
