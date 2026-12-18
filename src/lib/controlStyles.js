@@ -679,3 +679,38 @@ export const pageTitle = 'font-serif text-2xl font-bold text-gray-900'
 // text as a hint, a size up, with the gap to the title built in so each page
 // does not pick its own.
 export const pageSubtitle = 'text-sm text-muted mt-1'
+
+// The mark for a day that opens or closes at a time other than the weekday's
+// own, on the roster: violet, with a small diamond (ChangedHoursMark) and
+// words, so it still says so on a black and white print and to somebody who
+// does not see the colours the same way. Violet is the one colour the roster
+// does not already use for something else (red is closed, gold a bank holiday,
+// blue booked holiday, orange the accent, amber an ordinary opening or closing
+// shift, grey not available), which is why it was picked. His call, 18
+// December 2026.
+//
+//   ink   #6D28D9 lettering, about 6.4 to 1 on the wash and 7.1 on white
+//   wash  #EDE9FE ground
+//   edge  #7C3AED, for an outline or a line
+//
+// The hex values are written out in full inside each class, and not built from
+// the constants below, because Tailwind only makes a class it can read in the
+// source. The plain constants are for the few places that draw with an inline
+// style, like the lines on the hour ruler.
+//
+//   cell   a table cell whose day has different hours: wash, edge as an inset
+//          line so it does not fight the cell's own borders
+//   mark   the time on a shift that sits on a changed opening or closing
+//   ring   the same on a shift block, in place of the amber ring
+//   note   a line of words about it, like the banner over the day view
+export const CHANGED_HOURS_INK = '#6D28D9'
+export const CHANGED_HOURS_WASH = '#EDE9FE'
+export const CHANGED_HOURS_EDGE = '#7C3AED'
+
+export const changedHours = {
+    ink: 'text-[#6D28D9]',
+    cell: 'bg-[#EDE9FE] text-[#6D28D9] shadow-[inset_0_0_0_2px_#7C3AED]',
+    mark: 'bg-[#EDE9FE] text-[#6D28D9] rounded px-0.5',
+    ring: 'ring-2 ring-[#7C3AED] ring-offset-1',
+    note: 'bg-[#EDE9FE] text-[#6D28D9] border-[#7C3AED]/40',
+}

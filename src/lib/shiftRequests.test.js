@@ -731,4 +731,9 @@ describe('hoursWords', () => {
     it('prints the time with no hours to go on', () => {
         expect(hoursWords(late, '20:00', '23:40', null)).toBe('20:00 to 23:40')
     })
+
+    it('adds the words, and never the usual hours, on a day with different hours', () => {
+        expect(hoursWords(late, null, null, hours, true)).toBe('17:00 to Closing (different hours this day)')
+        expect(hoursWords(late, null, null, hours, false)).toBe('17:00 to Closing')
+    })
 })

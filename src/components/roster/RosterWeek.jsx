@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { cardEdge, tableHeadRow } from '@/lib/controlStyles'
+import { cardEdge, tableHeadRow, changedHours } from '@/lib/controlStyles'
+import ChangedHoursMark from '@/components/roster/ChangedHoursMark'
 import { NO_COLOUR } from '@/lib/team'
 import { fullDate, DAY_NAMES } from '@/lib/dates'
 import { dayState, windowsFor, windowsLabel, availabilityOn } from '@/lib/availability'
@@ -16,7 +17,7 @@ import {
 } from '@/lib/diary'
 import {
     weekRows, dayTotals, endLabel, shortTime, dayBreakLabels, fmtHours, hoursForDate, tint,
-    shiftEdges,
+    shiftEdges, hoursChange, shiftTouchesChange,
 } from '@/lib/roster'
 import {
     bankHolidayFor, BANK_HOLIDAY_ON_DARK, BANK_HOLIDAY_WASH, BANK_HOLIDAY_LABEL,
@@ -225,29 +226,60 @@ export default function RosterWeek({
                         person. Slate for the store's own hours, warm for what is
                         on at the Arena, red for anything the manager wants read.
                         Only the people rows are on white. */}
-                    <tr className="bg-slate-100 border-b border-slate-200">
-                        <td className="px-3 py-1.5 text-xs font-semibold text-slate-700 border-r border-slate-200 md:sticky md:left-0 z-10 bg-slate-100">
-                            Opening hours
+                    <tr className="bg-accent-light border-b border-slate-200">
+                        <td className="px-3 py-1.5 text-sm font-semibold text-gray-900 border-r border-slate-200 md:sticky md:left-0 z-10 bg-accent-light">
+                            Open
                         </td>
                         {dates.map(d => {
                             const note = noteFor(d)
                             const hours = hoursForDate(openingHours, note, d)
                             const holiday = bankHolidayFor(d, note)
+                            const change = hoursChange(openingHours, note, d)
+                            const changed = Boolean(change.opening || change.closing)
+                            // One line, in the day's own hours, with the end
+                            // that moved in bold and the other left plain. The
+                            // violet wins over the bank holiday gold on this
+                            // cell only, since this is the cell that says the
+                            // hours are different. The rest of the column
+                            // keeps its gold.
                             return (
                                 <td
                                     key={d}
-                                    className={`${cell} text-center text-xs border-slate-200 ${
-                                        note?.is_closed ? 'bg-red-100 text-red-800 font-semibold' : 'text-slate-700'
+                                    className={`${cell} text-center text-sm font-semibold border-slate-200 ${
+                                        note?.is_closed
+                                            ? 'bg-red-100 text-red-800'
+                                            : changed ? changedHours.cell : 'text-gray-900'
                                     }`}
-                                    style={holiday && !note?.is_closed
+                                    style={holiday && !note?.is_closed && !changed
                                         ? { backgroundColor: BANK_HOLIDAY_WASH }
                                         : undefined}
                                 >
                                     {note?.is_closed
                                         ? 'Closed'
-                                        : hours
-                                            ? `${hours.open} to ${hours.close}`
-                                            : '—'}
+                                        : changed && hours
+                                            ? (
+                                                // Allowed to wrap. The table sits at its
+                                                // narrowest on a laptop beside the sidebar,
+                                                // where a day has about 107 pixels, and a
+                                                // diamond plus "12:30 to 22:30" in bold kept
+                                                // on one line ran into the next day.
+                                                <span className="inline-flex flex-wrap items-center justify-center gap-x-1">
+                                                    <ChangedHoursMark decorative />
+                                                    <span>
+                                                        <span className={change.opening ? 'font-extrabold' : 'font-normal'}>
+                                                            {hours.open}
+                                                        </span>
+                                                        {' to '}
+                                                        <span className={change.closing ? 'font-extrabold' : 'font-normal'}>
+                                                            {hours.close}
+                                                        </span>
+                                                    </span>
+                                                    <span className="sr-only">Different hours this day</span>
+                                                </span>
+                                            )
+                                            : hours
+                                                ? `${hours.open} to ${hours.close}`
+                                                : '—'}
                                 </td>
                             )
                         })}
@@ -522,6 +554,7 @@ export default function RosterWeek({
                                 {row.days.map(day => {
                                     const note = noteFor(day.date)
                                     const hours = hoursForDate(openingHours, note, day.date)
+                                    const change = hoursChange(openingHours, note, day.date)
                                     // Only the whole day is worth marking here.
                                     // This view has no hours in it, so a day
                                     // somebody can work part of reads the same
@@ -653,14 +686,27 @@ export default function RosterWeek({
                                                 // the same as the picture and
                                                 // the PDF now do.
                                                 const edges = shiftEdges(s, hours)
+                                                // On a day with different hours
+                                                // the end that sits on the
+                                                // changed time is violet with
+                                                // the diamond, in place of the
+                                                // amber, so a manager checking
+                                                // the day sees which shifts
+                                                // the change reaches.
+                                                const touched = shiftTouchesChange(s, change)
                                                 const mark = 'bg-amber-200 rounded px-0.5'
+                                                const endMark = (touch, edge) => (touch
+                                                    ? changedHours.mark
+                                                    : edge ? mark : '')
                                                 const face = (
                                                     <>
-                                                        <span className={edges.opening ? mark : ''}>
+                                                        <span className={endMark(touched.opening, edges.opening)}>
+                                                            {touched.opening && <ChangedHoursMark className="mr-0.5" />}
                                                             {shortTime(s.starts_at)}
                                                         </span>
                                                         {' - '}
-                                                        <span className={edges.closing ? mark : ''}>
+                                                        <span className={endMark(touched.closing, edges.closing)}>
+                                                            {touched.closing && <ChangedHoursMark className="mr-0.5" />}
                                                             {endLabel(s, hours)}
                                                         </span>
                                                         {shiftMark?.(s)}

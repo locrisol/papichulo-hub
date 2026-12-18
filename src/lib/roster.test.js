@@ -602,6 +602,10 @@ describe('shiftTouchesChange', () => {
         expect(shiftTouchesChange(shift('14:30:00', '20:00:00'), lateOpen).opening).toBe(false)
     })
 
+    it('does not count a start that is not filled in yet', () => {
+        expect(shiftTouchesChange({ starts_at: '', ends_at: '17:00:00' }, earlyOpen).opening).toBe(false)
+    })
+
     it('never marks a closing end when only the open changed', () => {
         expect(shiftTouchesChange(shift('10:00:00', '23:00:00'), earlyOpen).closing).toBe(false)
     })
@@ -623,6 +627,10 @@ describe('timelineRange', () => {
             .toEqual({ from: 480, to: 1320 })
         expect(timelineRange({ open: '09:00', close: '18:00' }, [], { before: 0, after: 0 }))
             .toEqual({ from: 540, to: 1080 })
+    })
+
+    it('runs on past midnight for a night closing after twelve', () => {
+        expect(timelineRange({ open: '09:00', close: '00:30' }, [], { before: 1, after: 1 }).to).toBe(1440)
     })
 
     it('falls back to a sensible day when there are no hours', () => {

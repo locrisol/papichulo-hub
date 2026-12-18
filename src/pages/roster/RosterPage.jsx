@@ -8,7 +8,7 @@ import { can, RESTAURANT_CONFIG } from '@/lib/access'
 import { todayISO, weekStartOf, weekDates, addDays, shortDate, weekMonthLabel, DAY_NAMES, dayName } from '@/lib/dates'
 import { rosterNearby, NEARBY_FAILED, rowsOn, PAIRING_COLUMNS } from '@/lib/nearby'
 import { fmtMoney } from '@/lib/format'
-import { primaryButton, secondaryButton, cardEdge, cardHeader, badge, segmentTrack, segmentButton } from '@/lib/controlStyles'
+import { primaryButton, secondaryButton, cardEdge, cardHeader, badge, segmentTrack, segmentButton, changedHours } from '@/lib/controlStyles'
 import JumpButton from '@/components/ui/JumpButton'
 import DateStepper from '@/components/ui/DateStepper'
 import {
@@ -16,7 +16,7 @@ import {
 } from '@/lib/team'
 import { fullDayRun, fullDayWords, closedTheNightBefore } from '@/lib/workRun'
 import {
-    hoursForDate, totals, publishState, findOverlaps, fmtHours, shortTime, breakFor, shiftHours, publishQuestion,
+    hoursForDate, hoursChange, totals, publishState, findOverlaps, fmtHours, shortTime, breakFor, shiftHours, publishQuestion,
 } from '@/lib/roster'
 import { checkWeek, findingsByEmployee, aboutThisWeek, overlapFindings } from '@/lib/workRules'
 import { openGaps, cannotAnswer } from '@/lib/timeOff'
@@ -25,6 +25,7 @@ import { absenceRange } from '@/lib/absences'
 import TimeOffDeskModal from '@/components/roster/TimeOffDeskModal'
 import { writesFor, requestsOnShift, shiftIdsOf, windowsFit, LIVE_STATES } from '@/lib/shiftRequests'
 import RosterDay from '@/components/roster/RosterDay'
+import ChangedHoursMark from '@/components/roster/ChangedHoursMark'
 import RosterWeek from '@/components/roster/RosterWeek'
 import ShareWeekButton from '@/components/roster/ShareWeekButton'
 import OpeningHoursModal from '@/components/settings/OpeningHoursModal'
@@ -352,6 +353,14 @@ export default function RosterPage() {
     const gaps = openGaps(absences, shifts, dates)
     const dayShifts = shifts.filter(s => s.shift_date === date)
     const dayHours = hoursForDate(activeRestaurant?.opening_hours, noteFor(date), date)
+    // Whether the day opens or closes at other than the weekday's own time, for
+    // the marks on the tabs, the day heading and the shifts.
+    const changeOn = d => hoursChange(activeRestaurant?.opening_hours, noteFor(d), d)
+    const dayChange = changeOn(date)
+    const dayChanged = Boolean(dayChange.opening || dayChange.closing)
+    // The hours in as few characters as will do, for a tab on a phone: 9-23,
+    // or 9:30-22:30 when there are minutes in it.
+    const tabTime = t => shortTime(t).replace(/^0/, '').replace(/:00$/, '')
 
     const week = totals(shifts, employeesById)
     const day = totals(dayShifts, employeesById)
@@ -882,6 +891,9 @@ export default function RosterPage() {
                 {dates.map((d, i) => {
                     const count = shifts.filter(s => s.shift_date === d).length
                     const note = noteFor(d)
+                    const change = changeOn(d)
+                    const changed = Boolean(change.opening || change.closing)
+                    const tabHours = hoursOn(d)
                     return (
                         <button
                             key={d}
@@ -895,13 +907,38 @@ export default function RosterPage() {
                             }`}
                         >
                             <span className="block text-[0.625rem] font-bold uppercase tracking-wider opacity-80">
+                                {changed && <ChangedHoursMark className="mr-0.5" />}
                                 {DAY_NAMES[i]}
                             </span>
                             <span className={`block text-sm font-semibold ${d === today && i !== dayIndex ? 'text-accent-ink' : ''}`}>
                                 {new Date(d + 'T00:00:00').getDate()}
                             </span>
-                            <span className="block text-[0.625rem] opacity-70">
-                                {note?.is_closed ? 'Closed' : count ? `${count}` : '—'}
+                            {/* The day's hours under the date, which is what
+                                the tab used to say the shift count for. The
+                                count was the less useful of the two once the
+                                hours could differ from day to day. Short
+                                enough for a phone, and violet with the
+                                diamond when they are not the usual ones, so
+                                the strip of tabs shows which days to check.
+
+                                The diamond sits by the day's name rather than
+                                in front of the hours, and the hours may break
+                                after the dash: a tab on a phone has about 48
+                                pixels for this line, and "12:30-22:30" with a
+                                diamond in front ran into the next tab. */}
+                            <span
+                                className={`block text-[0.625rem] leading-tight ${
+                                    changed
+                                        ? `font-bold rounded px-0.5 ${changedHours.cell}`
+                                        : 'opacity-80'
+                                }`}
+                            >
+                                {note?.is_closed
+                                    ? 'Closed'
+                                    : tabHours ? `${tabTime(tabHours.open)}-\u200B${tabTime(tabHours.close)}` : '—'}
+                            </span>
+                            <span className="sr-only">
+                                {count === 1 ? '1 shift' : `${count} shifts`}
                             </span>
                         </button>
                     )
@@ -913,7 +950,16 @@ export default function RosterPage() {
                 <div className={`${cardHeader} flex items-center justify-between gap-3`}>
                     <span>{DAY_NAMES[dayIndex]} {shortDate(date)}</span>
                     <span className="flex items-center gap-3 normal-case tracking-normal">
-                        <span className="text-white/80 text-xs">
+                        {/* Full white and the size of the words beside it.
+                            It was a quiet white at eighty percent and xs,
+                            which is the hours being the thing you want to
+                            find on this bar. A different day also says so. */}
+                        <span
+                            className={`text-sm font-semibold inline-flex items-center gap-1.5 ${
+                                dayChanged ? `rounded px-2 py-0.5 ${changedHours.cell}` : 'text-white'
+                            }`}
+                        >
+                            {dayChanged && <ChangedHoursMark />}
                             {noteFor(date)?.is_closed
                                 ? 'Restaurant closed'
                                 : dayHours
@@ -1097,6 +1143,7 @@ export default function RosterPage() {
                     absences={absences}
                     dayHours={dayHours}
                     dayNote={noteFor(date)}
+                    change={dayChange}
                     gridHours={activeRestaurant?.roster_rules?.gridHours}
                     breakRules={activeRestaurant?.break_rules}
                     onResizeShift={resizeShift}
@@ -1118,6 +1165,7 @@ export default function RosterPage() {
                     date={date}
                     employees={whoCanWorkOn(roster, date, editingShift.shift?.employee_id)}
                     dayHours={dayHours}
+                    change={dayChange}
                     breakRules={activeRestaurant?.break_rules}
                     onSave={saveShift}
                     onRemove={removeShift}

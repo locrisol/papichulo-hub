@@ -380,9 +380,13 @@ export function hoursChange(openingHours, dayNote, date) {
 export function shiftTouchesChange(shift, change) {
     const none = { opening: false, closing: false }
     if (!change?.hours || !change?.usual) return none
+    // A start that is not there yet, a box cleared in the shift dialog, reads
+    // as -1, which is before any opening time. It is not on the changed time,
+    // it is not a time at all.
+    const start = toMinutes(shift?.starts_at)
     return {
-        opening: Boolean(change.opening)
-            && toMinutes(shift.starts_at) <= Math.max(toMinutes(change.hours.open), toMinutes(change.usual.open)),
+        opening: Boolean(change.opening) && start >= 0
+            && start <= Math.max(toMinutes(change.hours.open), toMinutes(change.usual.open)),
         closing: Boolean(change.closing)
             && endMinutes(shift) >= Math.min(closeMinutes(change.hours), closeMinutes(change.usual)),
     }
@@ -416,7 +420,9 @@ export function timelineRange(dayHours, shifts, padding) {
     const after = (padding?.after ?? 3) * 60
 
     let from = dayHours ? toMinutes(dayHours.open) - before : 7 * 60
-    let to = dayHours ? toMinutes(dayHours.close) + after : 23 * 60
+    // closeMinutes rather than the clock time, so a night closing at 00:30
+    // runs the timeline to half past midnight rather than back to the morning.
+    let to = dayHours ? closeMinutes(dayHours) + after : 23 * 60
 
     for (const shift of shifts || []) {
         from = Math.min(from, toMinutes(shift.starts_at))
