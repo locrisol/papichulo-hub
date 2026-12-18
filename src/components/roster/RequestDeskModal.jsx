@@ -1,7 +1,8 @@
 import Modal from '@/components/ui/Modal'
 import { dayLabel } from '@/lib/dates'
-import { fmtHours, hoursForDate } from '@/lib/roster'
-import { modalFooter, secondaryButton, rowButton, badge } from '@/lib/controlStyles'
+import { fmtHours, hoursForDate, hoursChange as dayHoursChange } from '@/lib/roster'
+import { modalFooter, secondaryButton, rowButton, badge, changedHours } from '@/lib/controlStyles'
+import ChangedHoursMark from '@/components/roster/ChangedHoursMark'
 import {
     hoursWords, isWholeShift, hoursChange, weekAfter, newFindings, requestDate, shiftsMoved, windowsFit,
 } from '@/lib/shiftRequests'
@@ -38,6 +39,12 @@ export default function RequestDeskModal({
 }) {
     const nameOf = id => employees.find(e => e.id === id)?.full_name || 'Somebody'
     const hoursOn = d => hoursForDate(openingHours, (dayNotes || []).find(n => n.note_date === d), d)
+    // A day with different opening or closing hours is said so beside the hours
+    // of the shift, since a swap on that day is one to look at twice.
+    const changedOn = d => {
+        const c = dayHoursChange(openingHours, (dayNotes || []).find(n => n.note_date === d), d)
+        return Boolean(c.opening || c.closing)
+    }
     const before = check ? check(shifts) : []
 
     // The week first, then the two fetched by id because a request pointed at
@@ -88,7 +95,8 @@ export default function RequestDeskModal({
                             taker: nameOf(takerId),
                             owner: nameOf(shift.employee_id),
                             date: shift.shift_date,
-                            when: hoursWords(shift, from, to, hoursOn(shift.shift_date)),
+                            when: hoursWords(shift, from, to, hoursOn(shift.shift_date), changedOn(shift.shift_date)),
+                            changed: changedOn(shift.shift_date),
                             whole,
                         }
                     }
@@ -113,7 +121,7 @@ export default function RequestDeskModal({
                             {halves.map(part => (
                                 <p key={part.key} className="text-sm text-gray-800">
                                     <span className="font-medium">{part.taker}</span> takes{' '}
-                                    {dayLabel(part.date)}, {part.when}
+                                    {dayLabel(part.date)}, {part.changed && <ChangedHoursMark className={changedHours.ink} />} {part.when}
                                     <span className="text-muted"> from {part.owner}</span>
                                     {!part.whole && <span className="text-muted"> (part of it)</span>}
                                 </p>

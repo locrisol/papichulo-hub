@@ -110,3 +110,49 @@ describe('the font', () => {
         expect(doc.output()).not.toContain('/FontFile2')
     })
 })
+
+// Different hours on the PDF. jsPDF writes plain text and colours into the
+// page, so the output can be read for them. The colour is the wash #EDE9FE as
+// the three fractions jsPDF writes for it, to two places.
+describe('different hours on the PDF', () => {
+    // Helvetica, so the words sit in the page as plain text and can be read.
+    const noFont = async () => ({ ok: false, status: 404 })
+    // A fresh copy, since the fonts fetched in the tests above are kept.
+    const freshPdf = async () => { vi.resetModules(); return import('@/lib/rosterPdf') }
+    const VIOLET_FILL = '0.93 0.91 1. rg'
+    // The violet lettering, #4c1d95. Once for the hours cell and once for the
+    // shift's finish, which sits on the early close.
+    const VIOLET_INK = '0.298 0.114 0.584 rg'
+    const count = (out, bit) => out.split(bit).length - 1
+    const week = notes => weekTable({
+        dates: DATES,
+        employees: [{ id: 'e1', full_name: 'Majo', hourly_rate: 12 }],
+        shifts: [{ id: 'a', employee_id: 'e1', shift_date: DATES[4], starts_at: '12:00', ends_at: '17:00', break_minutes: 0 }],
+        dayNotes: notes,
+        openingHours: { 4: { open: '12:00', close: '21:00' } },
+        today: DATES[0],
+    })
+
+    it('prints only the changed day own hours and draws the violet', async () => {
+        const { weekPdf: fresh } = await freshPdf()
+        const doc = await fresh(
+            week([{ note_date: DATES[4], opens_at: '12:00', closes_at: '17:00' }]),
+            'Point Campus', DATES[0], { save: false, fetchFile: noFont },
+        )
+        const out = doc.output()
+        expect(out).toContain('(12:00 to 17:00)')
+        expect(out).not.toContain('21:00')
+        expect(out.toLowerCase()).not.toContain('usual')
+        expect(out).toContain(VIOLET_FILL)
+        expect(count(out, VIOLET_INK)).toBeGreaterThanOrEqual(2)
+    })
+
+    it('draws no violet in a normal week, and still has the key', async () => {
+        const { weekPdf: fresh } = await freshPdf()
+        const doc = await fresh(week([]), 'Point Campus', DATES[0], { save: false, fetchFile: noFont })
+        const out = doc.output()
+        expect(out).not.toContain(VIOLET_FILL)
+        expect(count(out, VIOLET_INK)).toBe(0)
+        expect(out).toContain('(different hours this day, check the time)')
+    })
+})

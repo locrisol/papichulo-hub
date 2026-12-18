@@ -109,3 +109,34 @@ describe('more than one of the same on a day', () => {
         ])
     })
 })
+
+describe('the hours section on a weekday closed every week', () => {
+    // 17 December 2026 is a Thursday.
+    function drawHours(usualHours) {
+        render(
+            <DayNoteDialog
+                date="2026-12-17"
+                note={null}
+                restaurantId="r1"
+                userId="u1"
+                usualHours={usualHours}
+                usualExtras={[]}
+                only="hours"
+                onClose={() => {}}
+                onSaved={() => {}}
+            />,
+        )
+    }
+
+    it('says the day is usually closed', () => {
+        drawHours({ 4: { closed: true } })
+        expect(screen.getByText(/usually closed/)).toBeInTheDocument()
+        expect(screen.queryByText(/usually \d/)).not.toBeInTheDocument()
+    })
+
+    it('still names the usual hours on an ordinary day', () => {
+        drawHours({ 4: { open: '09:00', close: '21:00' } })
+        expect(screen.getByText(/usually 09:00 to 21:00/)).toBeInTheDocument()
+        expect(screen.queryByText(/usually closed/)).not.toBeInTheDocument()
+    })
+})

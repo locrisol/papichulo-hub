@@ -11,7 +11,7 @@
 // The band at the top is a coloured table cell with the name typed into it.
 
 import { oneLine } from './mime.js'
-import { closesStore } from './hours.js'
+import { closesStore, shiftTouchesChange, touchedWords } from './hours.js'
 
 const GREEN = '#2E7D52'
 const RED = '#B91C1C'
@@ -161,6 +161,52 @@ function noticeBox(text, colour, background, border) {
 </table>`
 }
 
+// The days a mail names that run on different hours, one line each.
+//
+// days is a list of { date, words }. The notice is violet, the colour the roster
+// uses for different hours, and it is words only because a symbol's font varies
+// from one mail app to the next. Each line is an ordinary sentence in a block
+// that wraps, so a long one never pushes the mail wider than a phone.
+function changedDaysBox(days) {
+    if (!days || days.length === 0) return ''
+    return noticeBox(
+        days.map(d => escapeHtml(changedDayLine(d))).join('<br>'),
+        '#6D28D9', '#EDE9FE', '#7C3AED')
+}
+
+export function changedDayLine(day) {
+    const at = new Date(`${day.date}T00:00:00Z`)
+    const weekday = at.toLocaleDateString('en-IE', { weekday: 'long', timeZone: 'UTC' })
+    const rest = at.toLocaleDateString('en-IE', { day: 'numeric', month: 'long', timeZone: 'UTC' })
+    return `${weekday} ${rest} has different hours: ${day.words}.`
+}
+
+// The days among some shifts where a changed time is reached, in date order and
+// once each. shifts are { date, from, to }; changeOn gives a date's change from
+// hoursChange. Two shifts on one day add their reached ends together, so the
+// day gets one line. Nothing without changeOn, or on a normal day.
+export function changedDays(shifts, changeOn) {
+    if (!changeOn) return []
+    const byDate = new Map()
+    for (const s of shifts || []) {
+        if (!s?.date) continue
+        const change = changeOn(s.date)
+        const touched = shiftTouchesChange({ starts_at: s.from, ends_at: s.to }, change)
+        if (!touchedWords(change, touched)) continue
+        const seen = byDate.get(s.date) || { change, touched: { opening: false, closing: false } }
+        seen.touched = {
+            opening: seen.touched.opening || touched.opening,
+            closing: seen.touched.closing || touched.closing,
+        }
+        byDate.set(s.date, seen)
+    }
+    return [...byDate.keys()].sort()
+        .map(date => {
+            const { change, touched } = byDate.get(date)
+            return { date, words: touchedWords(change, touched) }
+        })
+}
+
 function button(href, label) {
     if (!href) return ''
     return `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:20px 0 4px;">
@@ -173,7 +219,7 @@ function button(href, label) {
 
 // To the managers when a staff member asks, and to the owners when a manager
 // does, because a manager's own holiday is not theirs to approve.
-export function requestEmail({ absence, employeeName, restaurantName, clashes, appUrl, askerIsManager, now }) {
+export function requestEmail({ absence, employeeName, restaurantName, clashes, appUrl, askerIsManager, now, changeOn = null }) {
     const who = employeeName || 'Somebody'
     const hit = clashes || []
     const days = dayCount(absence)
@@ -202,9 +248,15 @@ export function requestEmail({ absence, employeeName, restaurantName, clashes, a
             '#991B1B', '#FEF2F2', '#FECACA')
         : ''
 
+    // Days among those shifts that run on different hours, so a manager sees it
+    // before saying yes. Nothing is added on a normal day.
+    const changed = changedDays(
+        hit.map(s => ({ date: s.shift_date, from: hhmm(s.starts_at), to: hhmm(s.ends_at) })), changeOn)
+    const changedBlock = changedDaysBox(changed)
+
     const body = `<p style="margin:0;font-size:17px;font-weight:700;">${escapeHtml(who)} asked for ${escapeHtml(kindWords(absence))}</p>
 ${detailRows(rows)}
-${clashBlock}
+${clashBlock}${changedBlock ? '\n' + changedBlock : ''}
 ${button(appUrl ? `${appUrl}/roster` : '', 'Open the roster')}
 <p style="margin:14px 0 0;color:${MUTED};font-size:13px;">Nothing changes on the roster until you answer it.</p>`
 
@@ -221,6 +273,7 @@ ${button(appUrl ? `${appUrl}/roster` : '', 'Open the roster')}
         absence.note ? `Their note: "${absence.note}"` : null,
         hit.length > 0 ? `\n${who} has ${hit.length} ${hit.length === 1 ? 'shift' : 'shifts'} on these days:` : null,
         ...hit.map(s => `  ${fmtDate(s.shift_date)}, ${String(s.starts_at).slice(0, 5)} to ${String(s.ends_at).slice(0, 5)}`),
+        ...changed.map(d => changedDayLine(d)),
         '',
         'Nothing changes on the roster until you answer it.',
         appUrl ? `${appUrl}/roster` : null,
@@ -338,7 +391,11 @@ export function hhmm(value) {
 // the roster never prints. Without it the time is printed, which is all a mail
 // with no hours to go on can honestly say. whole is still decided on the real
 // times, or every whole closing shift would read as part of one.
-export function swapHalves(request, shifts, hoursOn = null) {
+//
+// changeOn gives a date's change from hoursChange. A half that reaches a changed
+// time carries changedOn, which the mails read to name the day; a normal day's
+// halves have no extra field.
+export function swapHalves(request, shifts, hoursOn = null, changeOn = null) {
     const find = id => (shifts || []).find(s => s.id === id) || null
     const out = []
 
@@ -375,6 +432,11 @@ export function swapHalves(request, shifts, hoursOn = null) {
             whole: from === hhmm(side.shift.starts_at) && to === hhmm(side.shift.ends_at),
             giverId: side.giverId,
             takerId: side.takerId,
+            // Only on a half that reaches a changed time, so a normal day's
+            // halves are exactly what they were.
+            ...(changedDays([{ date: side.shift.shift_date, from, to }], changeOn).length > 0
+                ? { changedOn: changeOn(side.shift.shift_date) }
+                : {}),
         })
     }
 
@@ -405,6 +467,20 @@ export function swapDate(halves) {
     return dates[0] || ''
 }
 
+// The notice for the days among these halves that run on different hours, with
+// the line break the body wants in front of it, or nothing at all.
+function swapChangedBox(halves) {
+    const box = changedDaysBox(halvesChangedDays(halves))
+    return box ? '\n' + box : ''
+}
+
+// The one line for each day among these halves that runs on different hours.
+function halvesChangedDays(halves) {
+    const byDate = {}
+    for (const h of halves || []) if (h.changedOn) byDate[h.date] = h.changedOn
+    return changedDays(halves, date => byDate[date] || null)
+}
+
 function halfLines(halves, nameOf, meId) {
     return halves
         .map(h => `<div style="padding:2px 0;">${escapeHtml(halfWords(h, nameOf, meId))}</div>`)
@@ -433,7 +509,7 @@ export function swapAskEmail({ request, halves, nameOf, restaurantName, appUrl }
     ]
 
     const body = `<p style="margin:0;font-size:17px;font-weight:700;">${escapeHtml(headline)}</p>
-${detailRows(rows)}
+${detailRows(rows)}${swapChangedBox(halves)}
 ${button(appUrl ? `${appUrl}/my-shifts` : '', 'Open My shifts')}
 <p style="margin:14px 0 0;color:${MUTED};font-size:13px;">Saying yes does not change the roster on its own. A manager still has to approve it.</p>`
 
@@ -444,6 +520,7 @@ ${button(appUrl ? `${appUrl}/my-shifts` : '', 'Open My shifts')}
         '',
         ...mine.map(h => halfWords(h, nameOf, meId)),
         ...theirs.map(h => halfWords(h, nameOf, meId)),
+        ...halvesChangedDays(halves).map(d => changedDayLine(d)),
         request.message ? `Their note: "${trimLines(request.message)}"` : null,
         '',
         'Saying yes does not change the roster on its own. A manager still has to approve it.',
@@ -481,7 +558,7 @@ export function swapAnswerEmail({ request, halves, nameOf, restaurantName, appUr
         : 'Your shifts have not changed. You can ask somebody else from My shifts.'
 
     const body = `<p style="margin:0;font-size:17px;font-weight:700;">${escapeHtml(them)} said ${yes ? 'yes' : 'no'}</p>
-${detailRows(rows)}
+${detailRows(rows)}${swapChangedBox(halves)}
 ${next}
 ${closing ? `<p style="margin:14px 0 0;">${escapeHtml(closing)}</p>` : ''}
 ${button(appUrl ? `${appUrl}/my-shifts` : '', 'Open My shifts')}`
@@ -492,6 +569,7 @@ ${button(appUrl ? `${appUrl}/my-shifts` : '', 'Open My shifts')}`
         `${them} said ${yes ? 'yes' : 'no'} to your shift swap.`,
         '',
         ...halves.map(h => halfWords(h, nameOf, meId)),
+        ...halvesChangedDays(halves).map(d => changedDayLine(d)),
         '',
         yes
             ? 'A manager now has to approve it. Nothing on the roster changes until they do.'
@@ -526,7 +604,7 @@ export function swapDeskEmail({ request, halves, nameOf, restaurantName, appUrl 
     ]
 
     const body = `<p style="margin:0;font-size:17px;font-weight:700;">${escapeHtml(asker)} and ${escapeHtml(them)} agreed a swap</p>
-${detailRows(rows)}
+${detailRows(rows)}${swapChangedBox(halves)}
 ${button(appUrl ? `${appUrl}/roster` : '', 'Open the roster')}
 <p style="margin:14px 0 0;color:${MUTED};font-size:13px;">The roster does not change until you approve it, and approving shows you what it would do to the week first.</p>`
 
@@ -536,6 +614,7 @@ ${button(appUrl ? `${appUrl}/roster` : '', 'Open the roster')}
         `${asker} and ${them} agreed a shift swap.`,
         '',
         ...halves.map(h => halfWords(h, nameOf, null)),
+        ...halvesChangedDays(halves).map(d => changedDayLine(d)),
         request.message ? `Their note: "${trimLines(request.message)}"` : null,
         '',
         'The roster does not change until you approve it.',
@@ -571,7 +650,7 @@ export function swapDecisionEmail({ request, halves, nameOf, restaurantName, ans
         : 'Nothing on the roster has changed. You both keep the shifts you had.'
 
     const body = `<p style="margin:0;font-size:17px;font-weight:700;">The swap was ${yes ? 'approved' : 'not approved'}</p>
-${detailRows(rows)}
+${detailRows(rows)}${swapChangedBox(halves)}
 <p style="margin:14px 0 0;">${escapeHtml(closing)}</p>
 ${button(appUrl ? `${appUrl}/my-shifts` : '', 'Open My shifts')}`
 
@@ -581,6 +660,7 @@ ${button(appUrl ? `${appUrl}/my-shifts` : '', 'Open My shifts')}`
         `The shift swap was ${yes ? 'approved' : 'not approved'}.`,
         '',
         ...halves.map(h => halfWords(h, nameOf, null)),
+        ...halvesChangedDays(halves).map(d => changedDayLine(d)),
         `Answered by: ${answeredBy || 'your manager'}`,
         '',
         closing,

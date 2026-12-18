@@ -7,6 +7,7 @@ import {
     deliverable, isJustTheGoodbye, replyToFor, recordName, switchedOff,
     fresh, tooLate, FRESH_MINUTES, reviewEmail,
 } from '../../supabase/functions/roster-email/email'
+import { hoursChange } from '../../supabase/functions/roster-email/hours'
 import { readFileSync } from 'node:fs'
 import { recordName as appRecordName } from '@/lib/timeOffPdf'
 
@@ -839,5 +840,117 @@ describe('sent for review', () => {
     it('goes only while it is fresh', () => {
         expect(tooLate('review-asked', corn(), NOW)).toBe(false)
         expect(tooLate('review-asked', corn(), '2026-09-04T11:12:00Z')).toBe(true)
+    })
+})
+
+// A day on different hours is said once in the mails that name it, and a normal
+// day's mail is the one it always was.
+describe('different hours in the swap and request mails', () => {
+    const week = {
+        4: { open: '12:00', close: '23:00' },
+        6: { open: '12:00', close: '23:00' },
+    }
+    const notes = {
+        '2026-09-24': { opens_at: '12:00', closes_at: '17:00' },
+        '2026-09-26': { opens_at: '10:00', closes_at: '17:00' },
+    }
+    const changeOn = date => hoursChange(week, notes[date] || null, date)
+    const normalOn = date => hoursChange(week, null, date)
+
+    const late = { ...SAT, starts_at: '12:00:00', ends_at: '17:00:00' }
+    const lunch = { ...THU, starts_at: '12:00:00', ends_at: '14:00:00' }
+    const closing = { ...THU, starts_at: '15:00:00', ends_at: '23:00:00' }
+    const count = (text, bit) => text.split(bit).length - 1
+    const LINE = 'Thursday 24 September has different hours: closes at 17:00.'
+
+    const mailFor = (request, shifts, on) => {
+        const halves = swapHalves(request, shifts, null, on)
+        return swapAskEmail({ request, halves, nameOf, restaurantName: 'Point Campus', appUrl: 'https://hub.ie' })
+    }
+
+    it('names the day once when the shift reaches the new closing time', () => {
+        const request = ask({ give_shift_id: 's2', give_from: null, give_to: null, take_shift_id: null })
+        const mail = mailFor(request, [closing], changeOn)
+        expect(count(mail.html, LINE)).toBe(1)
+        expect(count(mail.text, LINE)).toBe(1)
+        expect(mail.html).toContain('#6D28D9')
+        expect(mail.html).toContain('#EDE9FE')
+    })
+
+    it('says nothing for a lunch shift that finishes before the new close', () => {
+        const request = ask({ give_shift_id: 's2', give_from: null, give_to: null, take_shift_id: null })
+        const mail = mailFor(request, [lunch], changeOn)
+        expect(mail.html).not.toContain('different hours')
+        expect(mail.text).not.toContain('different hours')
+    })
+
+    it('gives a day with two shifts on it one line', () => {
+        const request = ask({ give_shift_id: 's2', give_from: null, give_to: null, take_shift_id: 's3', take_from: null, take_to: null })
+        const other = { ...closing, id: 's3', employee_id: 'majo' }
+        const mail = mailFor(request, [closing, other], changeOn)
+        expect(count(mail.html, 'has different hours')).toBe(1)
+    })
+
+    it('puts the days in date order', () => {
+        const request = ask({ give_shift_id: 's1', give_from: null, give_to: null, take_shift_id: 's2', take_from: null, take_to: null })
+        const mail = mailFor(request, [{ ...late, ends_at: '23:00:00', starts_at: '17:00:00' }, closing], changeOn)
+        const thu = mail.text.indexOf('Thursday 24 September')
+        const sat = mail.text.indexOf('Saturday 26 September')
+        expect(thu).toBeGreaterThan(-1)
+        expect(sat).toBeGreaterThan(thu)
+    })
+
+    it('says both ends when the shift reaches both', () => {
+        const request = ask({ give_shift_id: 's1', give_from: null, give_to: null, take_shift_id: null })
+        const whole = { ...SAT, starts_at: '09:00:00', ends_at: '23:00:00' }
+        const mail = mailFor(request, [whole], changeOn)
+        expect(mail.text).toContain('Saturday 26 September has different hours: opens at 10:00 and closes at 17:00.')
+    })
+
+    it('leaves a normal day exactly as it was', () => {
+        const request = ask({ give_shift_id: 's2', give_from: null, give_to: null, take_shift_id: null })
+        const plain = mailFor(request, [closing], null)
+        const same = mailFor(request, [closing], normalOn)
+        expect(same.html).toBe(plain.html)
+        expect(same.text).toBe(plain.text)
+    })
+
+    it('says nothing on a closed day', () => {
+        const request = ask({ give_shift_id: 's2', give_from: null, give_to: null, take_shift_id: null })
+        const mail = mailFor(request, [closing], date => hoursChange(week, { is_closed: true }, date))
+        expect(mail.html).not.toContain('different hours')
+    })
+
+    it('puts the line in the other swap mails too', () => {
+        const request = ask({ give_shift_id: 's2', give_from: null, give_to: null, take_shift_id: null, status: 'accepted' })
+        const halves = swapHalves(request, [closing], null, changeOn)
+        const words = { request, halves, nameOf, restaurantName: 'Point Campus', appUrl: 'https://hub.ie' }
+        for (const mail of [swapAnswerEmail(words), swapDeskEmail(words), swapDecisionEmail({ ...words, request: { ...request, status: 'approved' } })]) {
+            expect(count(mail.html, LINE)).toBe(1)
+            expect(count(mail.text, LINE)).toBe(1)
+        }
+    })
+
+    it('can wrap: the notice is plain words with no long unbroken string', () => {
+        const request = ask({ give_shift_id: 's1', give_from: null, give_to: null, take_shift_id: null })
+        const whole = { ...SAT, starts_at: '09:00:00', ends_at: '23:00:00' }
+        const mail = mailFor(request, [whole], changeOn)
+        const line = mail.text.split('\n').find(l => l.includes('has different hours'))
+        for (const word of line.split(' ')) expect(word.length).toBeLessThan(20)
+        // And the notice itself is not held on one line.
+        const notice = mail.html.slice(mail.html.indexOf('has different hours') - 400, mail.html.indexOf('has different hours'))
+        expect(notice).not.toContain('nowrap')
+    })
+
+    it('names a day in the time off request mail where a clash reaches the change', () => {
+        const hit = [{ shift_date: '2026-09-24', starts_at: '15:00:00', ends_at: '23:00:00' }]
+        const base = {
+            absence: holiday({ starts_on: '2026-09-24', ends_on: '2026-09-24' }),
+            employeeName: 'Majo', restaurantName: 'Point Campus', clashes: hit, now: NOW,
+        }
+        const mail = requestEmail({ ...base, changeOn })
+        expect(count(mail.html, LINE)).toBe(1)
+        expect(count(mail.text, LINE)).toBe(1)
+        expect(requestEmail({ ...base, changeOn: normalOn }).html).toBe(requestEmail(base).html)
     })
 })

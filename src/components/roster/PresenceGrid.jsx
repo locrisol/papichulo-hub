@@ -1,6 +1,8 @@
 import { fullDate, DAY_NAMES } from '@/lib/dates'
 import { NO_COLOUR } from '@/lib/team'
 import { barFor } from '@/lib/presence'
+import { changedHours } from '@/lib/controlStyles'
+import ChangedHoursMark from '@/components/roster/ChangedHoursMark'
 
 // The week on a phone.
 //
@@ -17,9 +19,17 @@ import { barFor } from '@/lib/presence'
 // The letters across the top are the days. One letter each, because the cells
 // are about thirty pixels wide and a cell is not allowed to be as wide as the
 // word Wednesday.
+//
+// The day's hours are under the grid, since a cell has no room for them. A day
+// with different opening or closing hours is violet with the diamond, and the
+// diamond is over its column too, so the day can be found from the grid.
 export default function PresenceGrid({
-    dates, rows, span, colourOf, meId, today, isAway, isClosed, selected, onSelect,
+    dates, rows, span, colourOf, meId, today, isAway, isClosed, changeOn, hoursOn, selected, onSelect,
 }) {
+    const changedOn = d => {
+        const c = changeOn?.(d)
+        return Boolean(c && !c.closed && (c.opening || c.closing))
+    }
     const away =
         'repeating-linear-gradient(45deg, rgba(100,116,139,0.16) 0, rgba(100,116,139,0.16) 3px, transparent 3px, transparent 7px)'
 
@@ -38,6 +48,9 @@ export default function PresenceGrid({
                     >
                         <span className="block">{DAY_NAMES[i].slice(0, 1)}</span>
                         <span className="block font-normal opacity-70">{Number(d.slice(8))}</span>
+                        {changedOn(d) && (
+                            <span className={`block ${changedHours.ink}`}><ChangedHoursMark /></span>
+                        )}
                     </span>
                 ))}
             </div>
@@ -110,6 +123,28 @@ export default function PresenceGrid({
                     )
                 })}
             </div>
+
+            {hoursOn && (
+                <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 mt-3 text-xs">
+                    {dates.map((d, i) => {
+                        const hours = hoursOn(d)
+                        const shut = isClosed?.(d)
+                        if (!shut && !hours) return null
+                        const day = DAY_NAMES[i].slice(0, 3)
+                        return shut ? (
+                            <span key={d} className="text-red-700 font-semibold">{day} closed</span>
+                        ) : changedOn(d) ? (
+                            <span key={d} className={`inline-flex items-center gap-1 font-semibold ${changedHours.ink}`}>
+                                <ChangedHoursMark decorative />
+                                <span>{day} {hours.open} to {hours.close}</span>
+                                <span className="sr-only">Different hours this day</span>
+                            </span>
+                        ) : (
+                            <span key={d} className="text-gray-900 font-semibold">{day} {hours.open} to {hours.close}</span>
+                        )
+                    })}
+                </div>
+            )}
 
             {/* Said once, at the bottom, because a grid of coloured bars is not
                 self explanatory the first time somebody opens it and is

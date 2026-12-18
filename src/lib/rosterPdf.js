@@ -1,6 +1,7 @@
 import { sheetLayout, shareName, wrapLines, AWAY } from '@/lib/rosterShare'
 import { kindColours } from '@/lib/diary'
 import { loadJsPdf, rgb, embedHubFont } from '@/lib/pdfPage'
+import { CHANGED_HOURS_WASH, CHANGED_HOURS_EDGE } from '@/lib/controlStyles'
 
 // The week as a PDF, for printing and putting on the wall.
 //
@@ -10,7 +11,9 @@ import { loadJsPdf, rgb, embedHubFont } from '@/lib/pdfPage'
 //
 // Everything comes off weekTable, the same shape the screen reads.
 const GREEN = [24, 47, 36]
-const SLATE = [232, 236, 239]
+// The opening hours row, the same warm tint as the picture.
+const HOURS_ROW = [240, 232, 224]
+const INK = [17, 24, 39]
 const RED = [185, 28, 28]
 // The week's own total, which is not one of the seven days beside it.
 const ACCENT = [194, 65, 12]
@@ -21,6 +24,10 @@ const YELLOW = [253, 230, 138]
 // time is the one thing here that nothing else says twice. An outline is a
 // shape rather than a colour, so it survives the trip.
 const YELLOW_EDGE = [180, 140, 20]
+// Different hours this day, the same violet as the picture and the screens.
+const VIOLET_WASH = rgb(CHANGED_HOURS_WASH)
+const VIOLET_EDGE = rgb(CHANGED_HOURS_EDGE)
+const VIOLET_INK = [76, 29, 149]
 // How tall the yellow box round a time is at the usual lettering, and the gap
 // kept between two shifts on one day.
 const MARK_H = 10.2
@@ -194,47 +201,87 @@ export async function weekPdf(table, restaurantName, weekStart, { save = true, f
     //
     // `size` is the lettering's, 8 unless a day has two shifts that would not
     // otherwise fit (see below). The box round a time grows and shrinks with it.
-    const marked = (shift, centreX, yy, size = 8) => {
-        const k = size / 8
+    //
+    // An end on a changed time is violet and carries a diamond at the left of
+    // its box. jsPDF's own fonts have no diamond, so it is a filled shape.
+    const diamond = (cx, cy, r, colour) => {
+        pdf.setFillColor(...colour)
+        pdf.lines([[r, r], [-r, r], [-r, -r], [r, -r]], cx, cy - r, [1, 1], 'F', true)
+    }
+
+    const marked = (shift, centreX, yy, wanted = 8) => {
         pdf.setFont(FONT, 'bold')
-        pdf.setFontSize(size)
+        const kindOf = (touched, edge) => (touched ? 'violet' : edge ? 'yellow' : null)
         const parts = [
-            { text: shift.start, mark: shift.opens },
-            { text: ' - ', mark: false },
-            { text: shift.end, mark: shift.closes },
+            { text: shift.start, mark: kindOf(shift.changedStart, shift.opens) },
+            { text: ' - ', mark: null },
+            { text: shift.end, mark: kindOf(shift.changedEnd, shift.closes) },
         ]
         // The room inside the mark, and it is in the sums rather than drawn
         // over the top. A shift can be marked at both ends, so if the box were
         // simply painted wider than the number it sits on, the one round the
         // start and the one round the finish would meet in the middle.
-        const MARK_PAD = 2.4 * k
-        const widths = parts.map(p => pdf.getTextWidth(p.text))
-        const advances = parts.map((p, i) => widths[i] + (p.mark ? MARK_PAD * 2 : 0))
-        const total = advances.reduce((a, b) => a + b, 0)
+        parts.forEach(p => { p.diamond = p.mark === 'violet' })
+        // Two violet ends and a long word do not always fit a column. The
+        // letters get smaller rather than a diamond going: in a grey print the
+        // diamond is the only thing telling a violet box from a yellow one.
+        let size, k, MARK_PAD, DIAMOND, widths, total
+        for (const step of [0, 0.5, 1, 1.5]) {
+            size = wanted - step
+            k = size / 8
+            MARK_PAD = 2.4 * k
+            DIAMOND = 6 * k
+            pdf.setFontSize(size)
+            widths = parts.map(p => pdf.getTextWidth(p.text))
+            total = parts.reduce((t, p, i) => t + widths[i] + (p.mark ? MARK_PAD * 2 : 0) + (p.diamond ? DIAMOND : 0), 0)
+            if (total <= l.dayCol - 4) break
+        }
+        const advance = (p, i) => widths[i] + (p.mark ? MARK_PAD * 2 : 0) + (p.diamond ? DIAMOND : 0)
 
         let x = centreX - total / 2
         parts.forEach((p, i) => {
+            const wide = advance(p, i)
             if (p.mark) {
-                pdf.setFillColor(...YELLOW)
-                pdf.setDrawColor(...YELLOW_EDGE)
-                pdf.setLineWidth(0.4)
+                const violet = p.mark === 'violet'
+                pdf.setFillColor(...(violet ? VIOLET_WASH : YELLOW))
+                pdf.setDrawColor(...(violet ? VIOLET_EDGE : YELLOW_EDGE))
+                pdf.setLineWidth(violet ? 0.7 : 0.4)
                 // Rounded, the same as the mark on screen.
-                pdf.roundedRect(x, yy - 6.9 * k, advances[i], MARK_H * k, 1.5, 1.5, 'FD')
+                pdf.roundedRect(x, yy - 6.9 * k, wide, MARK_H * k, 1.5, 1.5, 'FD')
             }
-            at(p.text, x + (p.mark ? MARK_PAD : 0), yy, { size, style: 'bold' })
-            x += advances[i]
+            if (p.diamond) diamond(x + MARK_PAD + 2 * k, yy - 1.9 * k, 2 * k, VIOLET_EDGE)
+            at(p.text, x + (p.mark ? MARK_PAD : 0) + (p.diamond ? DIAMOND : 0), yy, {
+                size, style: 'bold', rgb: p.mark === 'violet' ? VIOLET_INK : INK,
+            })
+            x += wide
         })
     }
 
     // ---- title
     at(table.title, l.pad, y + h(18), { size: 16, style: 'bold' })
+    // The key, laid out from the right edge backwards so the two never touch
+    // whatever the font is.
+    pdf.setFont(FONT, 'normal')
+    pdf.setFontSize(7)
+    const changedWords = 'different hours this day, check the time'
+    const changedX = pageWidth - l.pad - pdf.getTextWidth(changedWords)
+    const diamondX = changedX - 4 - 3
+    const yellowWords = 'opening or closing shift'
+    const yellowX = diamondX - 3 - 14 - pdf.getTextWidth(yellowWords)
+    // A long restaurant name would run into the key, so then the key drops to
+    // the line of the dates, which is short.
+    pdf.setFont(FONT, 'bold')
+    pdf.setFontSize(16)
+    const titleRight = l.pad + pdf.getTextWidth(table.title)
+    const keyBase = titleRight > yellowX - 13 - 8 ? 36 : 15
+    // The square is centred on the same line as the diamond and the words.
     pdf.setFillColor(...YELLOW)
     pdf.setDrawColor(...YELLOW_EDGE)
     pdf.setLineWidth(0.4)
-    pdf.rect(pageWidth - l.pad - 130, y + h(8), 9, 9, 'FD')
-    at('opening or closing shift', pageWidth - l.pad - 117, y + h(15), {
-        size: 7, rgb: [107, 114, 128],
-    })
+    pdf.rect(yellowX - 13, y + h(keyBase - 2.5) - 4.5, 9, 9, 'FD')
+    at(yellowWords, yellowX, y + h(keyBase), { size: 7, rgb: [107, 114, 128] })
+    diamond(diamondX, y + h(keyBase - 2.5), 3, VIOLET_EDGE)
+    at(changedWords, changedX, y + h(keyBase), { size: 7, rgb: [107, 114, 128] })
     at(table.subtitle, l.pad, y + h(36), { size: 9, rgb: [107, 114, 128] })
     y += h(l.titleH)
 
@@ -266,14 +313,31 @@ export async function weekPdf(table, restaurantName, weekStart, { save = true, f
     y += h(l.headH)
 
     // ---- the rows about the day
-    box(l.pad, y, pageWidth - l.pad * 2, h(l.metaH), SLATE)
-    at('OPENING HOURS', l.pad + 8, y + h(l.metaH) / 2 + 3, { size: 7, style: 'bold', rgb: [51, 65, 85] })
+    box(l.pad, y, pageWidth - l.pad * 2, h(l.metaH), HOURS_ROW)
+    at('OPENING HOURS', l.pad + 8, y + h(l.metaH) / 2 + 3, { size: 8, style: 'bold', rgb: INK })
     table.storeHours.forEach((v, i) => {
         // The whole column, a row at a time, because rows paint their own
         // backgrounds after this point and would cover one tall rectangle.
         if (table.head[i]?.holiday) box(l.columnX(i), y, l.dayCol, h(l.metaH), GOLD_WASH)
-        at(v, l.columnX(i) + l.dayCol / 2, y + h(l.metaH) / 2 + 3, {
-            align: 'center', size: 7, rgb: [51, 65, 85], max: l.dayCol - 8,
+        const centre = l.columnX(i) + l.dayCol / 2
+        const baseline = y + h(l.metaH) / 2 + 3
+        if (table.head[i]?.change) {
+            // Only the day's own hours; the usual ones are on the screens.
+            box(l.columnX(i) + 1.5, y + 1.5, l.dayCol - 3, h(l.metaH) - 3, VIOLET_WASH)
+            pdf.setDrawColor(...VIOLET_EDGE)
+            pdf.setLineWidth(1)
+            pdf.rect(l.columnX(i) + 2.5, y + 2.5, l.dayCol - 5, h(l.metaH) - 5, 'S')
+            const room = l.dayCol - 8 - 10
+            pdf.setFont(FONT, 'bold')
+            pdf.setFontSize(8)
+            const shown = Math.min(pdf.getTextWidth(v), room)
+            const left = centre - (shown + 10) / 2
+            diamond(left + 3, baseline - 2.8, 3, VIOLET_EDGE)
+            at(v, left + 10, baseline, { size: 8, style: 'bold', rgb: VIOLET_INK, max: room })
+            return
+        }
+        at(v, centre, baseline, {
+            align: 'center', size: 8, style: 'bold', rgb: v === 'Closed' ? RED : INK, max: l.dayCol - 8,
         })
     })
     y += h(l.metaH)

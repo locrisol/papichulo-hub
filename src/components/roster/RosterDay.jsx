@@ -1,5 +1,6 @@
 import { useState, useRef, Fragment } from 'react'
-import { cardEdge } from '@/lib/controlStyles'
+import { cardEdge, changedHours, CHANGED_HOURS_EDGE } from '@/lib/controlStyles'
+import ChangedHoursMark from '@/components/roster/ChangedHoursMark'
 import { NO_COLOUR } from '@/lib/team'
 import { kindColours } from '@/lib/diary'
 import { chipWords } from '@/lib/nearby'
@@ -13,6 +14,7 @@ import { onDate, showsOnRoster, kindLabel, kindChip, kindDot } from '@/lib/diary
 import {
     toMinutes, toTime, shiftMinutes, shiftHours, shiftEdges, endLabel, shortTime,
     breakLabel, fmtHours, timelineRange, staffPerSlot, tint, breakFor, hourLabelStep,
+    shiftTouchesChange, changeWords, closeMinutes,
 } from '@/lib/roster'
 import { bankHolidayFor, BANK_HOLIDAY_INK, BANK_HOLIDAY_WASH } from '@/lib/bankHolidays'
 
@@ -63,6 +65,7 @@ export default function RosterDay({
     absences,
     dayHours,
     dayNote,
+    change,
     nearby,
     diary,
     gridHours,
@@ -147,7 +150,9 @@ export default function RosterDay({
     const extraRows = extraLanes(extras)
     const looseExtras = extras.filter(e => !e.time)
 
-    const closed = dayNote?.is_closed
+    // Shut by a note, or a weekday marked closed every week that nothing has
+    // opened for. Both look and read the same on the day.
+    const closed = dayNote?.is_closed || Boolean(change?.usuallyClosed && !dayHours)
     // The date decides this now, and the tick only adds to it. Somebody had to
     // remember to tick the October bank holiday for the day to know it was one,
     // and a day nobody ticked looked like an ordinary Monday.
@@ -286,6 +291,13 @@ export default function RosterDay({
     // Gold rather than the blue it used to be. Blue is somebody's booked
     // holiday, drawn on this same screen a few pixels away, and one screen
     // cannot have two meanings for one colour.
+    // Whether the day opens or closes at a time other than the weekday's own,
+    // and which ends. Never on a closed day, which is already red.
+    const changedEnds = !closed && change && (change.opening || change.closing)
+    const changedLine = end => (changedEnds && change[end]
+        ? { backgroundColor: CHANGED_HOURS_EDGE }
+        : undefined)
+    const lineTone = end => (changedEnds && change[end] ? '' : 'bg-gray-500')
     const dayTone = closed ? 'bg-red-50' : ''
     const dayWash = !closed && bankHoliday ? BANK_HOLIDAY_WASH : undefined
 
@@ -305,10 +317,19 @@ export default function RosterDay({
                         its own now, so the old sentence about nobody having
                         marked it was saying the opposite of what happens. */}
                     {closed
-                        ? 'The restaurant is closed this day. Anyone rostered here is coming in anyway.'
+                        ? `${bankHoliday ? `${bankHoliday.name}. ` : ''}The restaurant is closed this day. Anyone rostered here is coming in anyway.`
                         : `${bankHoliday.name}.${dayHours
                             ? ` The restaurant is open ${dayHours.open} to ${dayHours.close}.`
                             : ''}`}
+                </div>
+            )}
+
+            {changedEnds && (
+                <div className={`px-4 py-2 text-sm font-semibold border-b flex items-center gap-2 ${changedHours.note}`}>
+                    <ChangedHoursMark decorative />
+                    <span>
+                        Different hours today: {changeWords(change)}.
+                    </span>
                 </div>
             )}
 
@@ -488,7 +509,7 @@ export default function RosterDay({
                                     className="absolute top-0 h-full bg-white/70 pointer-events-none"
                                     style={{
                                         left: `${pct(toMinutes(dayHours.open))}%`,
-                                        width: `${pct(toMinutes(dayHours.close)) - pct(toMinutes(dayHours.open))}%`,
+                                        width: `${pct(closeMinutes(dayHours)) - pct(toMinutes(dayHours.open))}%`,
                                     }}
                                 />
                             )}
@@ -521,11 +542,14 @@ export default function RosterDay({
                                 </span>
                             ))}
 
-                            {dayHours && !closed && [dayHours.open, dayHours.close].map(t => (
+                            {dayHours && !closed && [['opening', dayHours.open], ['closing', dayHours.close]].map(([end, t]) => (
                                 <span
-                                    key={t}
-                                    className="absolute bottom-0 h-3.5 bg-gray-500"
-                                    style={{ left: `${pct(toMinutes(t))}%`, width: '2px', marginLeft: '-1px' }}
+                                    key={end}
+                                    className={`absolute bottom-0 h-3.5 ${lineTone(end)}`}
+                                    style={{
+                                        left: `${pct(end === 'closing' ? closeMinutes(dayHours) : toMinutes(t))}%`, width: '2px', marginLeft: '-1px',
+                                        ...changedLine(end),
+                                    }}
                                 />
                             ))}
 
@@ -729,18 +753,24 @@ export default function RosterDay({
                                         />
                                         <span
                                             className="absolute top-0 bottom-0 right-0 bg-gray-200/50 pointer-events-none"
-                                            style={{ width: `${100 - pct(toMinutes(dayHours.close))}%` }}
+                                            style={{ width: `${Math.max(0, 100 - pct(closeMinutes(dayHours)))}%` }}
                                         />
                                         {/* Two pixels, not one, so opening and
                                             closing are unmistakably the heaviest
                                             lines on the grid. */}
                                         <span
-                                            className="absolute top-0 bottom-0 bg-gray-500 pointer-events-none"
-                                            style={{ left: `${pct(toMinutes(dayHours.open))}%`, width: '2px', marginLeft: '-1px' }}
+                                            className={`absolute top-0 bottom-0 pointer-events-none ${lineTone('opening')}`}
+                                            style={{
+                                                left: `${pct(toMinutes(dayHours.open))}%`, width: '2px', marginLeft: '-1px',
+                                                ...changedLine('opening'),
+                                            }}
                                         />
                                         <span
-                                            className="absolute top-0 bottom-0 bg-gray-500 pointer-events-none"
-                                            style={{ left: `${pct(toMinutes(dayHours.close))}%`, width: '2px', marginLeft: '-1px' }}
+                                            className={`absolute top-0 bottom-0 pointer-events-none ${lineTone('closing')}`}
+                                            style={{
+                                                left: `${pct(closeMinutes(dayHours))}%`, width: '2px', marginLeft: '-1px',
+                                                ...changedLine('closing'),
+                                            }}
                                         />
                                     </>}
 
@@ -802,6 +832,11 @@ export default function RosterDay({
                                     {mine.map(shift => {
                                         const shiftColour = positionOf(shift.position_id)?.colour || colour
                                         const edges = shiftEdges(shift, dayHours)
+                                        // A shift on a changed end gets the
+                                        // violet ring instead of the amber
+                                        // one, whichever of the two it is.
+                                        const touched = changedEnds ? shiftTouchesChange(shift, change) : null
+                                        const hitByChange = Boolean(touched && (touched.opening || touched.closing))
                                         // While an edge is being dragged the
                                         // block follows the pointer, so the
                                         // times on it are the times you are
@@ -861,10 +896,13 @@ export default function RosterDay({
                                                     borderColor: shiftColour,
                                                 }}
                                                 className={`absolute top-2 bottom-2 rounded-lg border-2 px-2 text-left overflow-hidden hover:brightness-95 transition ${
-                                                    edges.opening || edges.closing ? 'ring-2 ring-amber-400 ring-offset-1' : ''
+                                                    hitByChange
+                                                        ? changedHours.ring
+                                                        : edges.opening || edges.closing ? 'ring-2 ring-amber-400 ring-offset-1' : ''
                                                 }`}
                                             >
                                                 <span className="block text-xs font-bold text-gray-900 whitespace-nowrap">
+                                                    {hitByChange && <ChangedHoursMark className={`mr-1 ${changedHours.ink}`} />}
                                                     {shortTime(preview.starts_at)} to {endLabel(preview, dayHours)}
                                                 </span>
                                                 <span className="block text-[0.625rem] text-gray-600 whitespace-nowrap">

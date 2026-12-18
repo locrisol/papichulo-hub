@@ -51,10 +51,15 @@ export function isWholeShift(shift, from, to) {
 // closing says Closing, for part of a shift as much as for the whole of one.
 // The cards on My shifts and the desk printed the time for part of a shift,
 // the number the roster never shows and the swap mails no longer do.
-export function hoursWords(shift, from, to, dayHours) {
+//
+// changed is for a day that opens or closes at other than its usual time. It
+// adds the words and nothing else, never the usual hours, so a request on an
+// ordinary day reads exactly as it always has.
+export function hoursWords(shift, from, to, dayHours, changed = false) {
     const window = windowOf(shift, from, to)
     const piece = { starts_at: window.from, ends_at: window.to }
-    return `${shortTime(piece.starts_at)} to ${endLabel(piece, dayHours)}`
+    const words = `${shortTime(piece.starts_at)} to ${endLabel(piece, dayHours)}`
+    return changed ? `${words} (different hours this day)` : words
 }
 
 // What is wrong with the hours a request names, or nothing.

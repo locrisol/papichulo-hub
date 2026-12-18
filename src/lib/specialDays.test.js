@@ -162,6 +162,26 @@ describe('comingUp', () => {
         expect(mine[1]).toMatchObject({ closed: true, hours: null, label: 'Works' })
     })
 
+    it('reads a public holiday on a weekday closed every week as closed', () => {
+        // Christmas Day 2026 is a Friday.
+        const closedFriday = { ...HOURS, 5: { closed: true }, bh: undefined }
+        const christmas = comingUp([], closedFriday, TODAY).find(e => e.date === '2026-12-25')
+        expect(christmas).toMatchObject({ set: false, closed: true, hours: null })
+        expect(entryWords(christmas)).toBe('Closed')
+        // With bank holiday hours set it is still closed: closed every week wins.
+        const withBh = comingUp([], { ...HOURS, 5: { closed: true } }, TODAY).find(e => e.date === '2026-12-25')
+        expect(entryWords(withBh)).toBe('Closed')
+        // Ticked as a bank holiday in Options, it opens on those hours.
+        const ticked = comingUp([note({ note_date: '2026-12-25', is_bank_holiday: true, is_closed: false })],
+            { ...HOURS, 5: { closed: true } }, TODAY).find(e => e.date === '2026-12-25')
+        expect(ticked.closed).toBe(false)
+        expect(ticked.hours).toEqual({ open: '10:00', close: '21:00' })
+        // Another weekday with no hours at all still says so.
+        const noFriday = { ...HOURS, 5: undefined, bh: undefined }
+        const plain = comingUp([], noFriday, TODAY).find(e => e.date === '2026-12-25')
+        expect(entryWords(plain)).toBe('No hours set')
+    })
+
     it('includes today', () => {
         const list = comingUp([note({ note_date: TODAY, is_closed: true })], HOURS, TODAY)
         expect(list.find(e => e.set).date).toBe(TODAY)

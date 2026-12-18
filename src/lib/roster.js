@@ -164,6 +164,28 @@ export function hoursForDay(openingHours, date) {
     return day
 }
 
+// Is this weekday marked "Closed every week"? That is stored as { closed: true }
+// under the weekday's key, which hoursForDay already reads as no hours.
+export function isClosedWeekday(openingHours, date) {
+    if (!openingHours || !date) return false
+    return openingHours[String(new Date(date + 'T00:00:00').getDay())]?.closed === true
+}
+
+// Has every weekday been given hours or marked closed?
+//
+// A restaurant that has not finished the Opening hours dialog gets a notice on
+// the roster until it does. A day counts when it has an opening and a closing
+// time, or is marked closed every week. The bank holiday key is optional.
+export function openingHoursComplete(openingHours) {
+    if (!openingHours) return false
+    for (let i = 0; i < 7; i++) {
+        const day = openingHours[String(i)]
+        const hasHours = Boolean(day?.open) && Boolean(day?.close)
+        if (!hasHours && day?.closed !== true) return false
+    }
+    return true
+}
+
 // Does this shift start before the doors open, or finish after they shut?
 //
 // Both are worth marking. An opening shift is somebody letting themselves in to
@@ -314,6 +336,10 @@ export const BANK_HOLIDAY = 'bh'
 // is a day that is not a public holiday and is being run like one, which is the
 // only thing left that nobody can work out from a calendar.
 //
+// **A weekday that is closed every week wins over the calendar.** A public
+// holiday on a Monday that is never open stays closed, and only opens on the
+// bank holiday hours when the day itself was ticked as one. His call, 18 Dec.
+//
 // It does nothing at all until the bank holiday hours are set, which is what
 // makes it safe to apply on its own: a restaurant that never filled them in
 // keeps exactly the hours it had.
@@ -324,7 +350,10 @@ export function hoursForDate(openingHours, dayNote, date) {
         return { open: shortTime(dayNote.opens_at), close: shortTime(dayNote.closes_at) }
     }
 
-    if (dayNote?.is_bank_holiday || isBankHoliday(date)) {
+    // A weekday marked closed every week stays closed on a public holiday that
+    // only the calendar knows about. It opens on the bank holiday hours only
+    // when somebody ticked the day as one, which is a choice made in Options.
+    if (dayNote?.is_bank_holiday || (isBankHoliday(date) && !isClosedWeekday(openingHours, date))) {
         const bh = openingHours?.[BANK_HOLIDAY]
         if (bh?.open && bh?.close) return { open: bh.open, close: bh.close }
         // A bank holiday with no bank holiday hours set. The usual day is a
@@ -332,6 +361,110 @@ export function hoursForDate(openingHours, dayNote, date) {
     }
 
     return hoursForDay(openingHours, date)
+}
+
+// How a day's hours differ from the weekday's own.
+//
+// The comparison is always against the plain weekday hours and never the bank
+// holiday ones, so a bank holiday opening at 12:00 on a Monday that usually
+// opens at 09:00 counts as a change. That is the thing staff need to be told.
+// A bank holiday whose hours happen to match the weekday changes nothing.
+//
+// opening and closing say which way each end moved, 'earlier' or 'later', or
+// null when it did not. A close is read as the night it belongs to, so a store
+// shutting at 01:00 instead of 23:00 is later and not twenty two hours earlier.
+// Nothing is flagged when either set of hours is missing, because with nothing
+// to compare against there is no change to point at.
+//
+// The calendar feed and the swap mails each carry a copy, in
+// roster-calendar/ics.js and roster-email/hours.js, and a test in ics.test.js
+// runs all three.
+export function hoursChange(openingHours, dayNote, date) {
+    const usual = hoursForDay(openingHours, date)
+    const usuallyClosed = isClosedWeekday(openingHours, date)
+    if (dayNote?.is_closed) {
+        return { hours: null, usual, opening: null, closing: null, closed: true, usuallyClosed }
+    }
+
+    const hours = hoursForDate(openingHours, dayNote, date)
+    const none = { hours, usual, opening: null, closing: null, closed: false, usuallyClosed }
+    // A day that is never open and opens anyway, for a one off or a bank
+    // holiday, is all change: both ends are marked and shiftTouchesChange
+    // measures against the day's own hours only.
+    if (usuallyClosed && hours) return { ...none, opening: 'earlier', closing: 'later' }
+    if (!hours || !usual) return none
+
+    const opensDiff = toMinutes(hours.open) - toMinutes(usual.open)
+    const closesDiff = closeMinutes(hours) - closeMinutes(usual)
+    return {
+        ...none,
+        opening: opensDiff < 0 ? 'earlier' : opensDiff > 0 ? 'later' : null,
+        closing: closesDiff < 0 ? 'earlier' : closesDiff > 0 ? 'later' : null,
+    }
+}
+
+// Which ends of a shift sit on a changed time.
+//
+// Only the shift that actually opens or closes is worth a note, and "actually"
+// is read from both sets of hours: a shift counts as opening when it starts at
+// or before the later of the two opens, since that is the one who would have
+// been let in on either set of hours. The same goes for closing against the
+// earlier of the two closes. A lunch shift on a day that only closes early is
+// left alone.
+export function shiftTouchesChange(shift, change) {
+    const none = { opening: false, closing: false }
+    if (!change?.hours) return none
+    // A start that is not there yet, a box cleared in the shift dialog, reads
+    // as -1, which is before any opening time. It is not on the changed time,
+    // it is not a time at all.
+    const start = toMinutes(shift?.starts_at)
+    // A usually closed day has no usual hours to compare with, so the day's own
+    // hours are the only ones that count.
+    if (change.usuallyClosed) {
+        return {
+            opening: start >= 0 && start <= toMinutes(change.hours.open),
+            closing: endMinutes(shift) >= closeMinutes(change.hours),
+        }
+    }
+    if (!change.usual) return none
+    return {
+        opening: Boolean(change.opening) && start >= 0
+            && start <= Math.max(toMinutes(change.hours.open), toMinutes(change.usual.open)),
+        closing: Boolean(change.closing)
+            && endMinutes(shift) >= Math.min(closeMinutes(change.hours), closeMinutes(change.usual)),
+    }
+}
+
+// The changed ends in a few words, for a line on the roster or in a mail. The
+// usual hours are left out on purpose, the new time is all anybody needs.
+export function changeWords(change) {
+    // A closed day is already red everywhere and gets no violet mark, so it has
+    // no words either. A caller that shows words whenever there are some would
+    // otherwise print "Work (closed)" on a shift left on a closed day.
+    if (change?.closed) return ''
+    const words = []
+    if (change?.opening && change.hours) words.push(`opens ${shortTime(change.hours.open)}`)
+    if (change?.closing && change.hours) words.push(`closes ${shortTime(change.hours.close)}`)
+    return words.join(', ')
+}
+
+// The sentence for somebody whose own shift sits on a changed time, the one
+// staff read under their shift and the calendar and the mail will carry too.
+//
+// touched is what shiftTouchesChange gave for that shift. Only the ends it
+// reaches are named, and the closing words say which time to check. It is empty
+// when the shift is not touched, so a lunch shift on a day that closes early
+// gets no note at all. The usual hours are never in it.
+export function shiftChangeNote(change, touched) {
+    if (!change?.hours || change.closed) return ''
+    const parts = []
+    if (touched?.opening) parts.push(`opens at ${shortTime(change.hours.open)}`)
+    if (touched?.closing) parts.push(`closes at ${shortTime(change.hours.close)}`)
+    if (parts.length === 0) return ''
+    const check = parts.length === 2
+        ? 'Check your times.'
+        : touched.opening ? 'Check your starting time.' : 'Check your finishing time.'
+    return `Different hours this day: the restaurant ${parts.join(' and ')}. ${check}`
 }
 
 // The stretch of the day the timeline draws.
@@ -349,7 +482,9 @@ export function timelineRange(dayHours, shifts, padding) {
     const after = (padding?.after ?? 3) * 60
 
     let from = dayHours ? toMinutes(dayHours.open) - before : 7 * 60
-    let to = dayHours ? toMinutes(dayHours.close) + after : 23 * 60
+    // closeMinutes rather than the clock time, so a night closing at 00:30
+    // runs the timeline to half past midnight rather than back to the morning.
+    let to = dayHours ? closeMinutes(dayHours) + after : 23 * 60
 
     for (const shift of shifts || []) {
         from = Math.min(from, toMinutes(shift.starts_at))
