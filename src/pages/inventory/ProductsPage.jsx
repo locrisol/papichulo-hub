@@ -40,7 +40,6 @@ import useShowInactive from '@/components/ui/useShowInactive'
 import SentForReview from '@/components/inventory/SentForReview'
 import ReviewersModal from '@/components/inventory/ReviewersModal'
 import SendForReviewModal from '@/components/inventory/SendForReviewModal'
-import VersionsModal from '@/components/inventory/VersionsModal'
 import { placesFor, recommendationAt } from '@/lib/brandVersions'
 import { saveKeptHere } from '@/lib/keptHere'
 import { productsWithCode } from '@/lib/versionCodes'
@@ -166,8 +165,6 @@ export default function ProductsPage() {
   // column. The preferred rows in prices are this restaurant's own, for the
   // form and the packs.
   const [costPrices, setCostPrices] = useState([])
-  const [boughtHere, setBoughtHere] = useState(() => new Set())
-  const [versionsOf, setVersionsOf] = useState(null)
   const [products, setProducts] = useState([])
   const [prices, setPrices] = useState([])
   const [recipeLines, setRecipeLines] = useState([])
@@ -478,7 +475,7 @@ export default function ProductsPage() {
     // carrying more than one row per product.
     const { data: everyPrice } = await supabase
       .from('product_supplier_prices')
-      .select('product_id, version_id')
+      .select('product_id')
       .eq('restaurant_id', activeRestaurant.id)
 
     const counts = {}
@@ -486,7 +483,6 @@ export default function ProductsPage() {
       counts[row.product_id] = (counts[row.product_id] || 0) + 1
     }
     setPriceCounts(counts)
-    if (everyPrice) setBoughtHere(new Set(everyPrice.map(row => row.version_id)))
     }, [activeRestaurant])
 
   useEffect(() => {
@@ -905,7 +901,7 @@ export default function ProductsPage() {
       }
 
       // Emptying the supplier boxes does not remove a price. Taking a supplier
-      // off a product is what the Prices screen is for, and doing it silently
+      // off a product is what the Versions page is for, and doing it silently
       // because somebody cleared a field would be a poor way to lose a cost.
 
       // Back to the version they were read from. Read from the product's own
@@ -1025,10 +1021,10 @@ export default function ProductsPage() {
           .select()
           .single()
 
-        const packsMissed = { what: 'packs', plural: true, next: 'Add the packs from its Prices page.' }
+        const packsMissed = { what: 'packs', plural: true, next: 'Add the packs from its Versions page.' }
 
         if (priceErr) {
-          missed.push({ what: 'price', error: priceErr, next: 'Add the price from its Prices page.' })
+          missed.push({ what: 'price', error: priceErr, next: 'Add the price from its Versions page.' })
           // The packs typed in go with it, since they have nothing to hang off.
           if (packs.length > 0) missed.push({ ...packsMissed, error: priceErr })
         } else {
@@ -1081,7 +1077,7 @@ export default function ProductsPage() {
       // Where this restaurant keeps it, when somebody said.
       if (keptHere && data) {
         const { error: keptErr } = await saveKeptHere({ restaurantId: activeRestaurant.id, product: data, kept: keptHere })
-        if (keptErr) missed.push({ what: 'place on the stock take', error: keptErr, next: 'Set it from its Prices page.' })
+        if (keptErr) missed.push({ what: 'place on the stock take', error: keptErr, next: 'Set it from its Versions page.' })
       }
 
       const said = [missed.length > 0 ? savedButNot(data.name, missed) : '', ...notes].filter(Boolean)
@@ -1277,8 +1273,7 @@ export default function ProductsPage() {
       items: [
         { label: 'Allergens', onClick: () => navigate(`/catalogue/products/${p.id}/allergens`) },
         p.is_mix && { label: 'Recipe', onClick: () => navigate(`/catalogue/products/${p.id}/recipe`) },
-        !p.is_mix && { label: 'Versions', onClick: () => setVersionsOf(p.id) },
-        { label: 'Prices', onClick: () => navigate(`/catalogue/products/${p.id}/versions`) },
+        { label: 'Versions', onClick: () => navigate(`/catalogue/products/${p.id}/versions`) },
         keepsTheList && {
           label: p.is_active ? 'Deactivate' : 'Reactivate',
           tone: p.is_active ? 'danger' : 'good',
@@ -1553,18 +1548,6 @@ export default function ProductsPage() {
 
       {keepsTheList && <SentForReview onChanged={fetchProducts} />}
       {showReviewers && <ReviewersModal onClose={() => setShowReviewers(false)} />}
-      {versionsOf && products.some(p => p.id === versionsOf) && (
-        <VersionsModal
-          product={products.find(p => p.id === versionsOf)}
-          versions={versions}
-          suppliers={suppliers}
-          boughtHere={boughtHere}
-          keepsTheList={keepsTheList}
-          onClose={() => setVersionsOf(null)}
-          onAddPrice={() => navigate(`/catalogue/products/${versionsOf}/versions`)}
-          onJoined={fetchPrices}
-        />
-      )}
       {requesting && (
         <SendForReviewModal
           suppliers={activeSuppliers}

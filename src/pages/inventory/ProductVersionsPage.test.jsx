@@ -26,6 +26,11 @@ const MUSGRAVE = {
 
 let tables
 let written
+// What the database answers a function call, and who is signed in.
+let rpcAnswer
+// What a test wants the database to hold once an rpc has run.
+let afterRpc
+let role
 // The price form's supplier box, told apart from the Kept here box by what
 // it offers.
 const supplierBox = () => screen.getAllByRole('combobox')
@@ -60,13 +65,17 @@ const db = {
     }),
     rpc: vi.fn((name, args) => {
         written.push({ table: name, how: 'rpc', row: args })
-        return Promise.resolve({ data: null, error: null })
+        afterRpc()
+        return Promise.resolve(rpcAnswer)
     }),
 }
 
 vi.mock('@/lib/supabase', () => ({ supabase: new Proxy({}, { get: (_, k) => db[k] }) }))
-vi.mock('@/context/auth', () => ({ useAuth: () => ({ user: { id: 'u1', role: 'store_manager' } }) }))
-vi.mock('@/context/restaurant', () => ({ useRestaurant: () => ({ activeRestaurant: { id: 'r1', name: 'Point Campus' } }) }))
+vi.mock('@/context/auth', () => ({ useAuth: () => ({ user: { id: 'u1', role } }) }))
+// One object, as the real context gives: a new one on every render would make
+// the page read everything again on every render and lose a card's open panel.
+const RESTAURANT = { id: 'r1', name: 'Point Campus' }
+vi.mock('@/context/restaurant', () => ({ useRestaurant: () => ({ activeRestaurant: RESTAURANT }) }))
 // What the are-you-sure question answers, and what it was asked.
 let answer
 let asked
@@ -76,6 +85,9 @@ const { default: ProductVersionsPage } = await import('./ProductVersionsPage')
 
 beforeEach(() => {
     answer = true
+    rpcAnswer = { data: null, error: null }
+    afterRpc = () => {}
+    role = 'store_manager'
     asked = []
     written = []
     tables = {
@@ -499,5 +511,97 @@ describe('the version cards', () => {
     it('links a store manager to the Recommended list', async () => {
         open()
         expect(await screen.findByRole('link', { name: 'See the Recommended list' })).toHaveAttribute('href', '/catalogue/recommended')
+    })
+})
+
+// Two codes from one supplier that are one thing, joined by an owner (21
+// October 2026).
+describe('joining two versions that are one thing', () => {
+    const SANTA = { id: 'v1', product_id: 'p1', supplier_id: 's1', supplier_code: '497870', name: 'Santa Maria flour tortilla wrap 12"', is_recommended: true, is_active: true, fallback_rank: null }
+    const PLAIN = { id: 'v2', product_id: 'p1', supplier_id: 's1', supplier_code: '5013972', name: 'Flour plain wraps 12"', is_recommended: false, is_active: true, fallback_rank: 2 }
+    const SHOP = { id: 'v3', product_id: 'p1', supplier_id: 's2', supplier_code: null, name: 'Tortillas from the shop', is_recommended: false, is_active: true, fallback_rank: null }
+    const SAME = 'Same thing as another version'
+    const cardOf = title => screen.getByText(title).closest('.rounded-xl')
+
+    beforeEach(() => {
+        role = 'owner'
+        tables.products = [{ ...PEPPERS, recommends: 'versions' }]
+        tables.product_versions = [SANTA, PLAIN, SHOP]
+        tables.product_supplier_prices = []
+    })
+
+    async function press(clicker) {
+        await screen.findByText('Flour plain wraps 12"')
+        await clicker.click(within(cardOf('Flour plain wraps 12"')).getByRole('button', { name: SAME }))
+        await clicker.click(screen.getByRole('button', { name: 'Santa Maria flour tortilla wrap 12" (497870)' }))
+    }
+
+    it('is offered to an owner, only between versions from one supplier', async () => {
+        open()
+        await screen.findByText('Flour plain wraps 12"')
+        expect(within(cardOf('Santa Maria flour tortilla wrap 12"')).getByRole('button', { name: SAME })).toBeInTheDocument()
+        expect(within(cardOf('Flour plain wraps 12"')).getByRole('button', { name: SAME })).toBeInTheDocument()
+        expect(within(cardOf('Tortillas from the shop')).queryByRole('button', { name: SAME })).toBeNull()
+    })
+
+    it('is not offered to a store manager', async () => {
+        role = 'store_manager'
+        open()
+        await screen.findByText('Flour plain wraps 12"')
+        expect(screen.queryByRole('button', { name: SAME })).toBeNull()
+    })
+
+    it('sends an owner to this product on the Recommended list', async () => {
+        open()
+        expect(await screen.findByRole('link', { name: 'Change on the Recommended list' }))
+            .toHaveAttribute('href', '/catalogue/recommended?product=p1')
+    })
+
+    it('asks first, then joins the one pressed into the one picked', async () => {
+        const clicker = open()
+        await press(clicker)
+        expect(asked.at(-1).message)
+            .toBe('Flour plain wraps 12" (5013972) joins Santa Maria flour tortilla wrap 12" (497870) and they are one version from now on, at every restaurant. This cannot be undone.')
+        await waitFor(() => expect(written.filter(w => w.how === 'rpc')).toEqual([
+            { table: 'merge_versions', how: 'rpc', row: { keep: 'v1', fold: 'v2' } },
+        ]))
+        expect(await screen.findByText('Flour plain wraps 12" (5013972) is part of Santa Maria flour tortilla wrap 12" now.')).toBeInTheDocument()
+    })
+
+    it('reads the versions again, so the one joined is gone from the page', async () => {
+        const clicker = open()
+        await screen.findByText('Flour plain wraps 12"')
+        // What the database holds once merge_versions has run.
+        afterRpc = () => { tables.product_versions = [SANTA, SHOP] }
+        await press(clicker)
+        await screen.findByText(/is part of/)
+        await waitFor(() => expect(screen.queryByText('Flour plain wraps 12"')).toBeNull())
+        expect(screen.getByText('Santa Maria flour tortilla wrap 12"')).toBeInTheDocument()
+    })
+
+    it('names every code a version goes by, on its card and on the join button', async () => {
+        tables.version_codes = [{ version_id: 'v1', code: '497871' }]
+        const clicker = userEvent.setup()
+        open()
+        await screen.findByText('code 497870, 497871')
+        await clicker.click(within(cardOf('Flour plain wraps 12"')).getByRole('button', { name: SAME }))
+        expect(screen.getByRole('button', { name: 'Santa Maria flour tortilla wrap 12" (497870, 497871)' })).toBeInTheDocument()
+    })
+
+    it('says why when the database refuses it, and joins nothing', async () => {
+        rpcAnswer = { data: null, error: { message: 'The two codes have different allergens in the Hub. Make them the same on the Allergens page first' } }
+        const clicker = open()
+        await press(clicker)
+        // In the card, beside the buttons, where an owner far down the page sees it.
+        expect(await within(cardOf('Flour plain wraps 12"')).findByText(/different allergens in the Hub/)).toBeInTheDocument()
+        expect(screen.queryByText(/is part of/)).toBeNull()
+    })
+
+    it('does nothing when the question is answered no', async () => {
+        answer = false
+        const clicker = open()
+        await press(clicker)
+        await waitFor(() => expect(asked).toHaveLength(1))
+        expect(written.filter(w => w.how === 'rpc')).toEqual([])
     })
 })

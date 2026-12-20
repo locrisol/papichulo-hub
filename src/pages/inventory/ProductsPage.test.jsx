@@ -201,7 +201,7 @@ describe('adding a product when part of it does not save', () => {
         await clicker.click(form.getByRole('button', { name: 'Add product' }))
 
         expect(await screen.findByText(/Red Onions was saved, but its price was not/)).toBeInTheDocument()
-        expect(screen.getByText(/Add the price from its Prices page/)).toBeInTheDocument()
+        expect(screen.getByText(/Add the price from its Versions page/)).toBeInTheDocument()
         expect(screen.queryByText('New product')).not.toBeInTheDocument()
         expect(written.filter(w => w.table === 'products' && w.how === 'insert')).toHaveLength(1)
     })
@@ -230,7 +230,7 @@ describe('adding a product when part of it does not save', () => {
         await clicker.click(form.getByRole('button', { name: 'Add product' }))
 
         const said = await screen.findByText(/Red Onions was saved, but its price and packs were not/)
-        expect(said.textContent).toMatch(/Add the price from its Prices page\. Add the packs from its Prices page\./)
+        expect(said.textContent).toMatch(/Add the price from its Versions page\. Add the packs from its Versions page\./)
     })
 
     it('says so when the pack sizes do not save, rather than nothing', async () => {

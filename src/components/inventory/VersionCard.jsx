@@ -1,7 +1,9 @@
+import { useState } from 'react'
 import { fmtMoney } from '@/lib/format'
 import { versionLabel } from '@/lib/brandVersions'
 import { card, badge, captionClass, rowButton } from '@/lib/controlStyles'
 import SupplierBadge from '@/components/ui/SupplierBadge'
+import ErrorBanner from '@/components/ui/ErrorBanner'
 
 // One version on the Versions page: what it is called, who sells it, the codes
 // it goes by, where it stands on the Recommended list, and every size this
@@ -16,13 +18,22 @@ import SupplierBadge from '@/components/ui/SupplierBadge'
 // its supplier and code, but a price that is not shown cannot be edited or
 // removed, so it is kept in sight under its own heading.
 //
+// An owner can say this version is the same thing as another from the same
+// supplier (joinWith lists those, empty for anybody else). Pressing it asks
+// which one in a panel here; the page does the asking and the joining, since
+// it holds the database, and answers true once they are joined.
+//
 // canAdd is false when the version's supplier is no longer one the Hub buys
 // from. The form could not show that supplier, so a new size would be saved
 // under a name nobody can see.
 export default function VersionCard({
     version, product, supplierName, codes = [], standing, prices, restaurantName, unit, canAdd = true,
     supplierNameOf, isCostRow, costChoice, editingId, onAdd, onEdit, onPacks, onRemove,
+    joinWith = [], onJoin, joinBusy = false,
 }) {
+    const [joining, setJoining] = useState(false)
+    // Why a join did not go through, said here beside the buttons.
+    const [joinProblem, setJoinProblem] = useState('')
     const everyCode = version ? [version.supplier_code, ...codes].filter(Boolean) : []
 
     return (
@@ -108,6 +119,43 @@ export default function VersionCard({
                     <button onClick={() => onAdd(version)} className={rowButton('edit')}>
                         {prices.length ? '+ Another size' : '+ Add a price'}
                     </button>
+                </div>
+            )}
+
+            {version && joinWith.length > 0 && !joining && (
+                <div className="mt-2">
+                    <button type="button" onClick={() => { setJoinProblem(''); setJoining(true) }} className={rowButton()}>
+                        Same thing as another version
+                    </button>
+                </div>
+            )}
+            {version && joining && (
+                <div className="mt-3 rounded-lg border border-border bg-app-bg p-3">
+                    <p className="text-sm text-gray-900">
+                        Which one is it the same thing as? This one joins it.
+                    </p>
+                    {joinProblem && <ErrorBanner className="mt-2">{joinProblem}</ErrorBanner>}
+                    <div className="flex flex-wrap gap-2 mt-2">
+                        {joinWith.map(o => (
+                            <button
+                                key={o.id}
+                                type="button"
+                                disabled={joinBusy}
+                                onClick={async () => {
+                                    setJoinProblem('')
+                                    const { ok, problem } = await onJoin(version, o)
+                                    if (ok) setJoining(false)
+                                    else setJoinProblem(problem || '')
+                                }}
+                                className={`${rowButton('edit')} disabled:opacity-50`}
+                            >
+                                {o.label}
+                            </button>
+                        ))}
+                        <button type="button" onClick={() => setJoining(false)} className={rowButton()}>
+                            Cancel
+                        </button>
+                    </div>
                 </div>
             )}
         </div>

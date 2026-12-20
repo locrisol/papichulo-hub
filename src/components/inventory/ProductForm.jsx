@@ -446,7 +446,7 @@ export default function ProductForm({
             <div className="mb-4">
               <p className="text-xs text-muted mb-3">
                 Optional. Leave the supplier empty and you can add prices later from the
-                product's own Prices screen.
+                product's own Versions page.
               </p>
 
               {/* Said out loud rather than left for somebody to find out. This

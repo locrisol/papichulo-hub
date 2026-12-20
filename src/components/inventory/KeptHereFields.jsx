@@ -8,7 +8,7 @@ import { labelClass, fieldClass, hintClass } from '@/lib/controlStyles'
 // leaves it alone.
 //
 // `value` is the place and onChange is given the next one. Used by the
-// product form, which saves it with the rest, and by the Prices page, which
+// product form, which saves it with the rest, and by the Versions page, which
 // saves each change as it is made.
 export default function KeptHereFields({ restaurantName, value, onChange, disabled = false, idPrefix = 'kept' }) {
     const here = restaurantName ? `at ${restaurantName}` : 'here'

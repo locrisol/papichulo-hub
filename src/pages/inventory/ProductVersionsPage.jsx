@@ -17,6 +17,7 @@ import {
 import { useConfirm } from '@/context/confirm'
 import BackButton from '@/components/ui/BackButton'
 import ErrorBanner from '@/components/ui/ErrorBanner'
+import Notice from '@/components/ui/Notice'
 import PageHeader from '@/components/ui/PageHeader'
 import ProductPriceHistory from '@/components/inventory/ProductPriceHistory'
 import { useSaveOnce } from '@/components/ui/useSaveOnce'
@@ -67,6 +68,9 @@ export default function ProductVersionsPage() {
     const [suppliers, setSuppliers] = useState([])
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState('')
+    // The join under way and what to say once it is done.
+    const [joinBusy, setJoinBusy] = useState(false)
+    const [said, setSaid] = useState('')
     // Kept apart from the page's error above. That one is for something that
     // would not load, which belongs at the top because there is nothing else up
     // there to read. This is for a save that would not go through, and it
@@ -364,6 +368,8 @@ export default function ProductVersionsPage() {
         setFormData(emptyForm())
         setEditingPrice(null)
         setLockedTo(null)
+        // A join said earlier is old news once something else is done.
+        setSaid('')
         setShowForm(false)
         setErrors({})
     }
@@ -385,6 +391,7 @@ export default function ProductVersionsPage() {
 
     function startEdit(price) {
         setFormProblem('')
+        setSaid('')
         setLockedTo(null)
         setFormData({
             supplier_id: price.supplier_id,
@@ -427,6 +434,7 @@ export default function ProductVersionsPage() {
     }
 
     async function removePrice(price) {
+        setSaid('')
         const ok = await confirm({
             title: 'Remove this price?',
             message: fromTheList
@@ -493,6 +501,47 @@ export default function ProductVersionsPage() {
             : <button onClick={() => setAsPreferred(price)} className={rowButton('good')}>Set as preferred</button>
     }
 
+    // A version with every code it goes by, so two with the same name can be
+    // told apart when asking which one it is the same thing as.
+    function named(v) {
+        const every = [v.supplier_code, ...(codes[v.id] || [])].filter(Boolean)
+        return every.length ? `${versionLabel(v, product)} (${every.join(', ')})` : versionLabel(v, product)
+    }
+
+    // Two that are one thing are joined by an owner (21 October 2026): two
+    // codes from one supplier started apart, so their allergens, pictures and
+    // place on the list are said twice. The one pressed joins the one picked
+    // (merge_versions), which keeps its own words and takes the other's codes,
+    // prices and pictures. Says whether they were joined, and if not why, so
+    // the card can close or say it beside the buttons: an owner down at the
+    // third card on a phone would not see the banner at the top.
+    async function joinVersions(fold, keep) {
+        const ok = await confirm({
+            title: 'Join these two versions?',
+            message: `${named(fold)} joins ${named(keep)} and they are one version from now on, at every restaurant. This cannot be undone.`,
+            details: [
+                { label: 'Codes', value: 'Both, on the one version' },
+                { label: 'Prices', value: 'Each restaurant keeps its price for each code' },
+                { label: 'Allergens', value: `Those of ${named(keep)}, or of the other if it has none` },
+                { label: 'Pictures', value: 'Both, up to four' },
+                { label: 'Recommended list', value: `Where ${named(keep)} is now` },
+            ],
+            confirmLabel: 'Join them',
+        })
+        if (!ok) return { ok: false }
+        setJoinBusy(true)
+        setSaid('')
+        const { error: failed } = await supabase.rpc('merge_versions', { keep: keep.id, fold: fold.id })
+        setJoinBusy(false)
+        if (failed) return { ok: false, problem: friendlyError(failed) }
+        setSaid(`${named(fold)} is part of ${versionLabel(keep, product)} now.`)
+        fetchPrices()
+        return { ok: true }
+    }
+    const joinOptions = v => (keepsTheList
+        ? versions.filter(o => o.id !== v.id && o.supplier_id === v.supplier_id).map(o => ({ ...o, label: named(o) }))
+        : [])
+
     const { cards, leftover } = sizesByVersion(product, versions, prices)
     // The row recipes cost from, or for a product with no list the preferred one.
     const isCostRow = p => (fromTheList ? costRow?.own_price_id === p.id : !!p.is_preferred)
@@ -504,6 +553,8 @@ export default function ProductVersionsPage() {
         onPacks: p => setFormatsForPriceId(p.id),
         onRemove: removePrice,
         onAdd: startAddTo,
+        onJoin: joinVersions,
+        joinBusy,
     }
 
     return (
@@ -525,6 +576,7 @@ export default function ProductVersionsPage() {
             {error && (
                 <ErrorBanner className="mb-4">{error}</ErrorBanner>
             )}
+            {said && <Notice tone="good" className="mb-4">{said}</Notice>}
 
             {/* Above the list on purpose. The rows below say what a thing
                 costs today, and the only question anybody opens this screen
@@ -548,6 +600,10 @@ export default function ProductVersionsPage() {
                                 : 'No recommended version has a price yet, here or at the other restaurant.'}
                             {' '}It is the dearest of the versions on the Recommended list, which is where they are chosen.
                         </>
+                    ) : product?.recommends === 'any' ? (
+                        // Said as the old Versions dialog said it, since nothing
+                        // else on the page would.
+                        'The brand recommends any version of this product. Recipes cost it from the price marked preferred.'
                     ) : (
                         'Case and loose prices from the same supplier are kept separately. If a supplier sells both, add both, compare the cost per unit, and press Set as preferred on the one to use.'
                     )}
@@ -609,6 +665,7 @@ export default function ProductVersionsPage() {
                             standing={standingOf(version, product, versions)}
                             canAdd={suppliers.some(s => s.id === version.supplier_id)}
                             prices={here}
+                            joinWith={joinOptions(version)}
                         />
                     ))}
                     {leftover.length > 0 && <VersionCard {...cardProps} prices={leftover} />}
