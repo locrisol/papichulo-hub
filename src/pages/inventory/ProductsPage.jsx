@@ -1278,7 +1278,7 @@ export default function ProductsPage() {
         { label: 'Allergens', onClick: () => navigate(`/catalogue/products/${p.id}/allergens`) },
         p.is_mix && { label: 'Recipe', onClick: () => navigate(`/catalogue/products/${p.id}/recipe`) },
         !p.is_mix && { label: 'Versions', onClick: () => setVersionsOf(p.id) },
-        { label: 'Prices', onClick: () => navigate(`/catalogue/products/${p.id}/prices`) },
+        { label: 'Prices', onClick: () => navigate(`/catalogue/products/${p.id}/versions`) },
         keepsTheList && {
           label: p.is_active ? 'Deactivate' : 'Reactivate',
           tone: p.is_active ? 'danger' : 'good',
@@ -1561,7 +1561,7 @@ export default function ProductsPage() {
           boughtHere={boughtHere}
           keepsTheList={keepsTheList}
           onClose={() => setVersionsOf(null)}
-          onAddPrice={() => navigate(`/catalogue/products/${versionsOf}/prices`)}
+          onAddPrice={() => navigate(`/catalogue/products/${versionsOf}/versions`)}
           onJoined={fetchPrices}
         />
       )}
@@ -1988,7 +1988,7 @@ export default function ProductsPage() {
               openExtra={openExtra}
               onOpenExtra={setOpenExtra}
               otherPriceCount={Math.max(0, (priceCounts[editingProduct?.id] || 0) - 1)}
-              onOpenPrices={() => navigate(`/catalogue/products/${editingProduct.id}/prices`)}
+              onOpenPrices={() => navigate(`/catalogue/products/${editingProduct.id}/versions`)}
             />
           </div>
         </Modal>
