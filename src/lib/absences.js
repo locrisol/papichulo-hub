@@ -106,8 +106,22 @@ export function wholeDaysOn(absences, employeeId, date) {
     return absencesOn(absences, employeeId, date).filter(a => !isPartDay(a))
 }
 
+// Which kind names a day when two cover it, sick first: it is the one payroll
+// has to hear about. Used for the Timesheet cell here and by personPeriod for
+// the mail and the PDF, so the screen and what is sent always say the same.
+// **Copied into weekly-report-email/timesheet.js**, which cannot import this.
+export const AWAY_ORDER = ['sick', 'unpaid', 'holiday', 'day_off', 'event', 'lent']
+
+export function awayRank(kind) {
+    const i = AWAY_ORDER.indexOf(kind)
+    return i === -1 ? AWAY_ORDER.length : i
+}
+
+// The whole day to draw, ranked by AWAY_ORDER, the first given on a tie. A
+// holiday with a sick day put inside it reads sick, as the mail says.
 export function wholeDayOn(absences, employeeId, date) {
-    return wholeDaysOn(absences, employeeId, date)[0] || null
+    return wholeDaysOn(absences, employeeId, date)
+        .reduce((best, a) => (!best || awayRank(a.kind) < awayRank(best.kind) ? a : best), null)
 }
 
 // The hours they can still work that day, if somebody asked for part of it.
