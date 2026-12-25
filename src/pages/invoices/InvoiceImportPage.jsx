@@ -75,6 +75,11 @@ export default function InvoiceImportPage() {
     // Documents somebody has said are another delivery from any typed in
     // for that day, so they go in as new.
     const [asNew, setAsNew] = useState(() => new Set())
+    // What somebody said the money on a credit line was spent on, by file and
+    // then line number, because the same code can be on two lines and in two
+    // files. Kept beside the files rather than on them, so it is still there
+    // when they are read again after an account is linked.
+    const [spentOn, setSpentOn] = useState({})
     // Bumped after anything goes in, so the list of what is still to
     // download is read again and the documents just imported drop off it.
     const [checked, setChecked] = useState(0)
@@ -321,10 +326,10 @@ export default function InvoiceImportPage() {
     // others stand now: an invoice said to be a different delivery is going
     // in, not waiting to be filled in.
     const cards = useMemo(() => {
-        const placed = files.map(read => placedNow(read, known, asNew))
+        const placed = files.map(read => placedNow(spentAs(read, spentOn[read.key]), known, asNew))
         const named = placed.map(file => withInvoiceNamed(file, placed))
         return named.map(file => (allowed.has(file.key) ? file : withCredit(file, named, known)))
-    }, [files, known, allowed, asNew])
+    }, [files, known, allowed, asNew, spentOn])
 
     // A file taken off forgets what was said about it, so choosing it again
     // asks again.
@@ -333,6 +338,7 @@ export default function InvoiceImportPage() {
         setFiles(all => all.filter(f => !gone.has(f.key)))
         setAsNew(all => new Set([...all].filter(k => !gone.has(k))))
         setAllowed(all => new Set([...all].filter(k => !gone.has(k))))
+        setSpentOn(all => Object.fromEntries(Object.entries(all).filter(([k]) => !gone.has(k))))
     }
 
     // One tap would count a delivery twice if it is one of those typed in, so
@@ -807,6 +813,9 @@ export default function InvoiceImportPage() {
                                 onFillIn={invoice => setFillingIn({ file, invoice })}
                                 onAllow={() => setAllowed(all => new Set(all).add(file.key))}
                                 onAsNew={() => importAsNew(file)}
+                                onSpentOn={(lineNo, category) => setSpentOn(all => ({
+                                    ...all, [file.key]: { ...all[file.key], [lineNo]: category },
+                                }))}
                             />
                         ))}
                     </div>
@@ -863,6 +872,17 @@ function placeOf(doc, known, restaurantId, restaurants) {
         return { ...where, what: 'wrong_supplier', supplierName: supplier?.name }
     }
     return where
+}
+
+// A file with what was said about its lines in place of the guess. The card's
+// totals, the invoice's category and the stored lines all come from these. A
+// line whose product the Hub has learnt since goes by the product.
+function spentAs(file, said) {
+    if (!said || !file.matched) return file
+    const matched = file.matched.map(row => (
+        !row.product && said[row.line.line_no] ? { ...row, category: said[row.line.line_no] } : row
+    ))
+    return { ...file, matched, totals: documentTotals(matched) }
 }
 
 // Where a file stands against what is in the Hub now rather than when it was

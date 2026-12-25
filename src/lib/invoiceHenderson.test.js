@@ -3,7 +3,7 @@ import { recognisesHenderson, readHendersonInvoice } from '@/lib/invoiceHenderso
 import { recognisesSysco, readSyscoInvoice } from '@/lib/invoiceSysco'
 import { readDocument, documentBlocks, pricesLooseByItem, creditedInvoice } from '@/lib/invoiceImport'
 
-// **Four real documents, as the reader sees them.**
+// **Six real documents, as the reader sees them.**
 //
 // The coordinates are the real ones, read out of the real PDFs by the same
 // engine the app uses: [y, x, width, text], y down the page. Henderson's pages
@@ -568,6 +568,113 @@ const CREDIT_207302 = fromRows([
     [434.3, 477, 31.5, "-119.58"],
 ])
 
+const CREDIT_33013 = fromRows([
+    [107.5, 67.5, 18, "PAGE"],
+    [107.5, 99, 58.5, "1 Sales Order"],
+    [107.5, 166.5, 27, "CREDIT"],
+    [154.2, 265.5, 90, "ACCOUNT NO. 99900001"],
+    [161.9, 265.5, 49.5, "INVOICE NO."],
+    [161.9, 360, 22.5, "33013"],
+    [177.5, 265.5, 40.5, "YOUR REF."],
+    [177.5, 319.5, 40.5, "003043744"],
+    [224.2, 67.5, 112.5, "TAX POINT DATE 14/09/2026"],
+    [239.8, 81, 22.5, "CASES"],
+    [239.8, 117, 22.5, "UNITS"],
+    [239.8, 153, 72, "DEPT DESCRIPTION"],
+    [239.8, 292.5, 18, "SIZE"],
+    [239.8, 346.5, 18, "CODE"],
+    [239.8, 400.5, 13.5, "WSP"],
+    [239.8, 432, 18, "DISC"],
+    [239.8, 477, 58.5, "VALUE VAT DRS"],
+    [255.3, 126, 117, "*** CREDIT AGAINST INVOICE"],
+    [255.3, 256.5, 90, "2087 ON 14/09/26 ***"],
+    [263.1, 67.5, 72, "Foodservice Main"],
+    [270.9, 67.5, 72, "----------------"],
+    [278.7, 94.5, 9, "-2"],
+    [278.7, 117, 9, "-2"],
+    [278.7, 175.5, 157.5, "TURTLE BEANS BLACK IN WAT 6 X 2.5KG"],
+    [278.7, 342, 27, "623472"],
+    [278.7, 391.5, 22.5, "52.50"],
+    [278.7, 472.5, 27, "-52.50"],
+    [278.7, 508.5, 4.5, "A"],
+    [286.4, 117, 9, "-2"],
+    [286.4, 175.5, 108, "CRSD GREEN MEX TOMATILLO"],
+    [286.4, 292.5, 40.5, "6 X 2.8KG"],
+    [286.4, 342, 27, "223578"],
+    [286.4, 391.5, 22.5, "20.42"],
+    [286.4, 472.5, 27, "-20.42"],
+    [286.4, 508.5, 4.5, "A"],
+    [309.8, 364.5, 22.5, "GOODS"],
+    [309.8, 481.5, 27, "-72.92"],
+    [364.3, 103.5, 4.5, "A"],
+    [364.3, 153, 22.5, "0.00%"],
+    [364.3, 198, 27, "-72.92"],
+    [364.3, 256.5, 18, "0.00"],
+    [364.3, 297, 27, "-72.92"],
+    [403.2, 337.5, 58.5, "TAXABLE TOTAL"],
+    [403.2, 481.5, 27, "-72.92"],
+    [410.9, 355.5, 40.5, "VAT TOTAL"],
+    [410.9, 490.5, 18, "0.00"],
+    [426.5, 337.5, 58.5, "INVOICE TOTAL"],
+    [426.5, 481.5, 27, "-72.92"],
+])
+const CREDIT_517310 = fromRows([
+    [107.5, 67.5, 18, "PAGE"],
+    [107.5, 99, 58.5, "1 Sales Order"],
+    [107.5, 166.5, 27, "CREDIT"],
+    [154.2, 265.5, 90, "ACCOUNT NO. 99900001"],
+    [161.9, 265.5, 49.5, "INVOICE NO."],
+    [161.9, 355.5, 27, "517310"],
+    [177.5, 265.5, 40.5, "YOUR REF."],
+    [177.5, 319.5, 40.5, "002054676"],
+    [224.2, 67.5, 112.5, "TAX POINT DATE 17/02/2026"],
+    [239.8, 81, 22.5, "CASES"],
+    [239.8, 117, 22.5, "UNITS"],
+    [239.8, 153, 72, "DEPT DESCRIPTION"],
+    [239.8, 292.5, 18, "SIZE"],
+    [239.8, 346.5, 18, "CODE"],
+    [239.8, 400.5, 13.5, "WSP"],
+    [239.8, 432, 18, "DISC"],
+    [239.8, 477, 58.5, "VALUE VAT DRS"],
+    [255.3, 126, 220.5, "*** CREDIT AGAINST INVOICE 511575 ON 17/02/26 ***"],
+    [263.1, 67.5, 72, "Foodservice Main"],
+    [270.9, 67.5, 72, "----------------"],
+    [278.7, 94.5, 9, "-1"],
+    [278.7, 175.5, 108, "DRSP COCA COLA ZERO CANS"],
+    [278.7, 292.5, 76.5, "24 X 330ML 700035"],
+    [278.7, 391.5, 22.5, "18.30"],
+    [278.7, 472.5, 27, "-18.30"],
+    [278.7, 508.5, 4.5, "B"],
+    [278.7, 526.5, 4.5, "#"],
+    [309.8, 364.5, 22.5, "GOODS"],
+    [309.8, 481.5, 27, "-18.30"],
+    [348.7, 67.5, 99, "Deposit Return Scheme:"],
+    [356.5, 67.5, 40.5, "Indicator"],
+    [356.5, 117, 49.5, "Description"],
+    [356.5, 189, 27, "Charge"],
+    [356.5, 243, 18, "Unit"],
+    [356.5, 283.5, 22.5, "Value"],
+    [364.3, 76.5, 4.5, "#"],
+    [364.3, 117, 54, "DRS RECHARGE"],
+    [364.3, 198, 18, "0.15"],
+    [364.3, 247.5, 13.5, "-24"],
+    [364.3, 283.5, 22.5, "-3.60"],
+    [379.8, 283.5, 22.5, "-3.60"],
+    [418.7, 103.5, 4.5, "B"],
+    [418.7, 148.5, 27, "20.00%"],
+    [418.7, 198, 27, "-18.30"],
+    [418.7, 256.5, 18, "0.00"],
+    [418.7, 297, 27, "-18.30"],
+    [457.6, 337.5, 58.5, "TAXABLE TOTAL"],
+    [457.6, 481.5, 27, "-18.30"],
+    [465.4, 355.5, 40.5, "DRS TOTAL"],
+    [465.4, 486, 22.5, "-3.60"],
+    [473.2, 355.5, 40.5, "VAT TOTAL"],
+    [473.2, 490.5, 18, "0.00"],
+    [488.8, 337.5, 58.5, "INVOICE TOTAL"],
+    [488.8, 481.5, 27, "-21.90"],
+])
+
 // An item with something changed, for the awkward cases: the function gives a
 // replacement item, or a list of them, or nothing to keep it as it is.
 function changed(items, fn) {
@@ -830,5 +937,139 @@ describe('a credit that does not name its invoice', () => {
 
     it('keeps the invoice the paper names when it prints one', () => {
         expect(readHendersonInvoice(CREDIT_207302).orderReference).toBe('191379')
+    })
+})
+
+// A credit prints the line's whole amount where the price would be.
+describe('credit 33013, tins and cases sent back together', () => {
+    const doc = readHendersonInvoice(CREDIT_33013)
+
+    it('prices the tin from the amount and the tins it covers', () => {
+        expect(doc.lines).toHaveLength(2)
+        // Two cases of six and two tins: fourteen at 3.75.
+        expect(doc.lines[0]).toMatchObject({
+            code: '623472', cases: -2, units: -2, items: 6, price_per_case: 22.5, value: -52.5, deposit: 0,
+        })
+        expect(doc.lines[1]).toMatchObject({
+            code: '223578', cases: 0, units: -2, items: 6, price_per_case: 61.26, value: -20.42, deposit: 0,
+        })
+    })
+
+    it('adds up and goes in', () => {
+        expect(doc).toMatchObject({ kind: 'credit', orderReference: '2087', payable: -72.92, deposits: 0, vat: 0 })
+        expect(doc.checks.ok).toBe(true)
+        expect(documentBlocks(doc)).toEqual([])
+    })
+
+    // The amount printed in both places, or the tins changed.
+    const tomatillo = (price, units = '-2') => changed(CREDIT_33013, i => {
+        if (i.y !== 286.4) return undefined
+        if (i.str === '20.42') return { ...i, str: price[0] }
+        if (i.str === '-20.42') return { ...i, str: price[1] }
+        return i.str === '-2' ? { ...i, str: units } : undefined
+    })
+
+    it('still reads a price per tin where one is printed', () => {
+        const doc = readHendersonInvoice(tomatillo(['10.21', '-20.42']))
+        expect(doc.lines[1]).toMatchObject({ units: -2, price_per_case: 61.26, value: -20.42 })
+        expect(documentBlocks(doc)).toEqual([])
+    })
+
+    it('reads a single tin, where the two are the same figure', () => {
+        const doc = readHendersonInvoice(tomatillo(['1.67', '-1.67'], '-1'))
+        expect(doc.lines[1]).toMatchObject({ units: -1, price_per_case: 10.02, value: -1.67 })
+        expect(doc.checks.lines.ok).toBe(true)
+    })
+
+    it('still catches a figure read wrong', () => {
+        const doc = readHendersonInvoice(tomatillo(['20.42', '-20.43']))
+        expect(doc.checks.lines.bad[0]).toMatchObject({ code: '223578', qty: -2, price: 20.42, value: -20.43 })
+        expect(documentBlocks(doc).length).toBeGreaterThan(0)
+    })
+
+    it('stops when the amount does not divide into whole cents a tin', () => {
+        const doc = readHendersonInvoice(tomatillo(['20.43', '-20.43']))
+        expect(doc.blocks.join(' ')).toMatch(/223578 does not divide into a price per tin/)
+    })
+
+    it('stops when the cases and the units go different ways', () => {
+        const rows = changed(CREDIT_33013, i => (i.y === 278.7 && i.x === 117 ? item(i.y, 121.5, 4.5, '2') : undefined))
+        expect(readHendersonInvoice(rows).blocks.join(' ')).toMatch(/623472 do not go the same way/)
+    })
+
+    it('stops when the quantity and the amount go different ways', () => {
+        const doc = readHendersonInvoice(tomatillo(['20.42', '-20.42'], '2'))
+        expect(doc.lines.map(l => l.code)).toEqual(['623472'])
+        expect(doc.blocks.join(' ')).toMatch(/The quantity and the amount on code 223578 do not go the same way/)
+    })
+
+    it('stops on cases and units beside a price that is not the amount', () => {
+        const rows = changed(CREDIT_33013, i => (i.str === '52.50' ? { ...i, str: '22.48' } : undefined))
+        expect(readHendersonInvoice(rows).blocks.join(' ')).toMatch(/623472 has both cases and units/)
+    })
+
+    it('stops on cases and units on an invoice', () => {
+        const rows = changed(CREDIT_33013, i => (i.str === 'CREDIT' ? { ...i, width: 31.5, str: 'INVOICE' } : undefined))
+        const doc = readHendersonInvoice(rows)
+        expect(doc.kind).toBe('invoice')
+        expect(doc.blocks.join(' ')).toMatch(/both cases and units.*not been seen/)
+    })
+})
+
+describe('credit 517310, a deposit marked on the line', () => {
+    const doc = readHendersonInvoice(CREDIT_517310)
+    const marked = str => changed(CREDIT_517310, i => (i.y === 278.7 && i.str === '#' ? { ...i, str } : undefined))
+
+    it('reads the line and takes the deposit off with it', () => {
+        expect(doc.lines).toHaveLength(1)
+        expect(doc.lines[0]).toMatchObject({
+            code: '700035', cases: -1, units: 0, price_per_case: 18.3, value: -18.3, vat_code: 'B', deposit: -3.6,
+        })
+        expect(doc).toMatchObject({ orderReference: '511575', deposits: -3.6, payable: -21.9 })
+        expect(doc.checks.ok).toBe(true)
+        expect(documentBlocks(doc)).toEqual([])
+    })
+
+    it('reads the drink with no mark, as an invoice prints it', () => {
+        const doc = readHendersonInvoice(marked([]))
+        expect(doc.lines[0].deposit).toBe(-3.6)
+        expect(documentBlocks(doc)).toEqual([])
+    })
+
+    it('stops on the mark for the other rate', () => {
+        const doc = readHendersonInvoice(marked('*'))
+        expect(doc.blocks.join(' ')).toMatch(/700035 is marked \* for a deposit, which does not match/)
+    })
+
+    it('stops on anything else in that column', () => {
+        expect(readHendersonInvoice(marked('?')).blocks.join(' ')).toMatch(/700035 has something in the deposit column/)
+        expect(readHendersonInvoice(marked('##')).blocks.join(' ')).toMatch(/700035 has something in the deposit column/)
+    })
+
+    it('stops on a mark on an invoice, which has not been seen', () => {
+        const rows = changed(CREDIT_517310, i => (i.str === 'CREDIT' ? { ...i, width: 31.5, str: 'INVOICE' } : undefined))
+        const doc = readHendersonInvoice(rows)
+        expect(doc.kind).toBe('invoice')
+        expect(doc.blocks.join(' ')).toMatch(/700035 has something in the deposit column.*not been seen/)
+    })
+
+    it('stops on a mark on a line that carries no deposit', () => {
+        const doc = readHendersonInvoice([...CREDIT_207302, item(278.7, 526.5, 4.5, '#')])
+        expect(doc.blocks.join(' ')).toMatch(/450217 is marked # for a deposit, which does not match/)
+    })
+})
+
+// Their older layout wrote the year in full, and the invoice number in that
+// note is six digits under the code column.
+describe('the note of the invoice a credit is against', () => {
+    it('is not a line', () => {
+        const rows = changed(CREDIT_517310, i => (i.str.startsWith('*** CREDIT') ? [
+            item(i.y, 166.5, 117, '*** CREDIT AGAINST INVOICE'),
+            item(i.y, 301.5, 108, '184100 ON 12/09/2025 ***'),
+        ] : undefined))
+        const doc = readHendersonInvoice(rows)
+        expect(doc.lines.map(l => l.code)).toEqual(['700035'])
+        expect(doc.orderReference).toBe('184100')
+        expect(documentBlocks(doc)).toEqual([])
     })
 })

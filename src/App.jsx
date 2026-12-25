@@ -13,7 +13,7 @@
 // The public allergen page sits outside ProtectedRoute, because a customer
 // scanning a QR code has no account and never will.
 import { lazy, Suspense } from 'react'
-import { Routes, Route, Navigate } from 'react-router-dom'
+import { Routes, Route, Navigate, useParams } from 'react-router-dom'
 import ProtectedRoute from '@/components/auth/ProtectedRoute'
 import AppLayout from '@/components/layout/AppLayout'
 import LoginPage from '@/pages/auth/LoginPage'
@@ -42,7 +42,7 @@ const YourAccountPage = lazy(() => import('@/pages/settings/YourAccountPage'))
 const SuppliersPage = lazy(() => import('@/pages/inventory/SuppliersPage'))
 const ProductsPage = lazy(() => import('@/pages/inventory/ProductsPage'))
 const RecommendedPage = lazy(() => import('@/pages/inventory/RecommendedPage'))
-const ProductPricesPage = lazy(() => import('@/pages/inventory/ProductPricesPage'))
+const ProductVersionsPage = lazy(() => import('@/pages/inventory/ProductVersionsPage'))
 const RecipePage = lazy(() => import('@/pages/inventory/RecipePage'))
 const AllergenPage = lazy(() => import('@/pages/inventory/AllergenPage'))
 const MenuItemsPage = lazy(() => import('@/pages/inventory/MenuItemsPage'))
@@ -156,7 +156,9 @@ export default function App() {
                     worked. /catalogue/products is the real one. */}
                 <Route path="/catalogue/suppliers" element={<RequireRole allowed={ALL_ROLES}><SuppliersPage /></RequireRole>} />
                 <Route path="/catalogue/products" element={<RequireRole allowed={MANAGERS}><ProductsPage /></RequireRole>} />
-                <Route path="/catalogue/products/:id/prices" element={<RequireRole allowed={MANAGERS}><ProductPricesPage /></RequireRole>} />
+                <Route path="/catalogue/products/:id/versions" element={<RequireRole allowed={MANAGERS}><ProductVersionsPage /></RequireRole>} />
+                {/* The old Prices page, for any bookmark or link still going there. */}
+                <Route path="/catalogue/products/:id/prices" element={<VersionsRedirect />} />
                 <Route path="/catalogue/products/:id/recipe" element={<RequireRole allowed={MANAGERS}><RecipePage /></RequireRole>} />
                 <Route path="/catalogue/products/:id/allergens" element={<RequireRole allowed={MANAGERS}><AllergenPage /></RequireRole>} />
                 {/* Read by every manager, changed only by owners and the
@@ -218,4 +220,11 @@ function HomeRedirect() {
     const { session, user, loading } = useAuth()
     if (loading || (session && !user)) return null
     return <Navigate to={landingFor(user)} replace />
+}
+
+// The Prices page became the Versions page. The old address goes to the new one
+// with the same product.
+function VersionsRedirect() {
+    const { id } = useParams()
+    return <Navigate to={`/catalogue/products/${id}/versions`} replace />
 }

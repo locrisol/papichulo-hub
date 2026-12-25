@@ -7,7 +7,7 @@ import ErrorBanner from '@/components/ui/ErrorBanner'
 import SaveState from '@/components/ui/SaveState'
 import KeptHereFields from '@/components/inventory/KeptHereFields'
 
-// Where the open restaurant keeps a product, on its Prices page: the place
+// Where the open restaurant keeps a product, on its Versions page: the place
 // the old Versions dialog used to say, now the restaurant's own rather than
 // the version's. Each change saves as it is made.
 export default function KeptHerePanel({ product, restaurant }) {

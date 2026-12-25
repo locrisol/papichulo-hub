@@ -797,3 +797,89 @@ describe('a credit that names only its order', () => {
         expect(tables.supplier_documents[0].order_reference).toBe('WEB-1')
     })
 })
+
+// A credit note's lines are never asked about once in, so a line the Hub has
+// no product for is asked about on its card.
+describe('what a credit note was spent on', () => {
+    const back = (code, description, amount, extra = {}) => (
+        line(code, description, amount, { value: -amount, cases: -1, ...extra })
+    )
+    const credit = (lines, number = 'C45000009') => doc(number, '2026-09-29', lines, { kind: 'credit' })
+    const CUPS = back('888001', 'PAPER CUPS 12OZ', 20)
+    const EXPLAIN = /These lines have no product in the Hub\. Say what the money was spent on\./
+    const pick = name => screen.getAllByRole('combobox', { name })
+
+    it('asks only about lines with no product, with the guess picked', async () => {
+        DOCS['c.pdf'] = credit([{ ...back('777001', 'BASMATI RICE 1X5KG', 14.5) }, { ...CUPS, line_no: 2 }])
+        renderImport()
+        await choose('c.pdf')
+        expect(await screen.findByText(EXPLAIN)).toBeInTheDocument()
+        expect(screen.getAllByRole('combobox')).toHaveLength(1)
+        expect(screen.getByRole('combobox', { name: 'Category for PAPER CUPS 12OZ, -€20.00' })).toHaveValue('food')
+    })
+
+    it('asks nothing when every product is known, or on an invoice', async () => {
+        DOCS['c.pdf'] = credit([back('777001', 'BASMATI RICE 1X5KG', 14.5)])
+        DOCS['a.pdf'] = doc('45000001', '2026-09-28', [BEANS])
+        renderImport()
+        await choose('c.pdf', 'a.pdf')
+        expect(await within(cardOf('a.pdf')).findByText('Ready to import')).toBeInTheDocument()
+        expect(screen.queryByText(EXPLAIN)).toBeNull()
+        expect(screen.queryByRole('combobox')).toBeNull()
+    })
+
+    it('moves the card totals and what goes in', async () => {
+        DOCS['c.pdf'] = credit([CUPS])
+        renderImport()
+        await choose('c.pdf')
+        expect(await within(cardOf('c.pdf')).findByText('Food -€20.00')).toBeInTheDocument()
+
+        await userEvent.selectOptions(pick(/PAPER CUPS/)[0], 'packaging')
+        expect(within(cardOf('c.pdf')).getByText('Packaging -€20.00')).toBeInTheDocument()
+        expect(within(cardOf('c.pdf')).queryByText('Food -€20.00')).toBeNull()
+
+        await importThem()
+        await screen.findByText(/1 document imported/)
+        expect(tables.invoice_lines).toEqual([expect.objectContaining({ category: 'packaging', decision: 'matched' })])
+        expect(tables.invoices).toEqual([expect.objectContaining({ category: 'packaging' })])
+    })
+
+    it('keeps two lines with one code, and two files, apart', async () => {
+        DOCS['c.pdf'] = credit([CUPS, { ...CUPS, line_no: 2, value: -5, price_per_case: 5 }])
+        DOCS['d.pdf'] = credit([CUPS], 'C45000010')
+        renderImport()
+        await choose('c.pdf', 'd.pdf')
+        await within(cardOf('d.pdf')).findByText(EXPLAIN)
+
+        await userEvent.selectOptions(pick('Category for PAPER CUPS 12OZ, -€5.00')[0], 'cleaning')
+        expect(pick('Category for PAPER CUPS 12OZ, -€20.00').map(s => s.value)).toEqual(['food', 'food'])
+
+        await importThem()
+        await screen.findByText(/2 documents imported/)
+        expect(tables.invoice_lines.map(l => [l.line_total, l.category]))
+            .toEqual([[-20, 'food'], [-5, 'cleaning'], [-20, 'food']])
+        expect(tables.invoices.map(i => i.category)).toEqual(['food', 'food'])
+    })
+
+    it('keeps what was picked when the files are read again for a linked account', async () => {
+        DOCS['c.pdf'] = credit([CUPS])
+        DOCS['n.pdf'] = doc('45000001', '2026-09-28', [RICE], { accountNo: '999', format: 'sysco' })
+        renderImport()
+        await choose('c.pdf', 'n.pdf')
+        await userEvent.selectOptions((await screen.findAllByRole('combobox', { name: /PAPER CUPS/ }))[0], 'other')
+        await userEvent.click(await screen.findByRole('button', { name: 'It is ours' }))
+        await userEvent.click(screen.getByRole('button', { name: 'Link it' }))
+        await screen.findByText('That account is linked now.')
+        await waitFor(() => expect(pick(/PAPER CUPS/)[0]).toHaveValue('other'))
+    })
+
+    it('forgets what was picked once the file is taken off', async () => {
+        DOCS['c.pdf'] = credit([CUPS])
+        renderImport()
+        await choose('c.pdf')
+        await userEvent.selectOptions((await screen.findAllByRole('combobox', { name: /PAPER CUPS/ }))[0], 'other')
+        await userEvent.click(within(cardOf('c.pdf')).getByRole('button', { name: 'Remove' }))
+        await choose('c.pdf')
+        expect((await screen.findAllByRole('combobox', { name: /PAPER CUPS/ }))[0]).toHaveValue('food')
+    })
+})

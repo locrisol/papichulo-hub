@@ -22,7 +22,7 @@ import { num, round2 } from '@/lib/format'
 import { spanHours, toSeconds } from '@/lib/clock'
 import { toMinutes, shiftMinutes, fmtHours } from '@/lib/roster'
 import {
-    wholeDayOn, absenceDays, holidayHoursInWeek, isPartDay, kindOf as absenceKind,
+    wholeDayOn, absenceDays, holidayHoursInWeek, isPartDay, awayRank, kindOf as absenceKind,
 } from '@/lib/absences'
 import { bankHolidayOn } from '@/lib/bankHolidays'
 
@@ -880,11 +880,26 @@ export function awayWords(day) {
 export function personPeriod({
     people = [], entries = [], absences = [], dates = [], half = 7,
 }) {
-    const awayOn = (employeeId, date) => (absences || []).find(a => (
-        a.employee_id === employeeId
-        && (!a.status || a.status === 'approved')
-        && String(a.starts_on) <= date && String(a.ends_on) >= date
-    )) || null
+    // Two approved absences can cover one day, and the first row back from the
+    // database used to win, so the mail and PDF could say something other than
+    // the Timesheet screen. A whole day beats a part day, then sick, unpaid,
+    // holiday, day off, event, lent (awayRank in absences.js, anything unknown
+    // last), then the order the rows came in. **Copied into the function.**
+    const awayOn = (employeeId, date) => {
+        let best = null
+        for (const a of absences || []) {
+            if (a.employee_id !== employeeId) continue
+            if (a.status && a.status !== 'approved') continue
+            if (!(String(a.starts_on) <= date && String(a.ends_on) >= date)) continue
+            if (best) {
+                const part = Number(isPartDay(a)) - Number(isPartDay(best))
+                const kind = awayRank(a.kind) - awayRank(best.kind)
+                if ((part || kind) >= 0) continue
+            }
+            best = a
+        }
+        return best
+    }
 
     return people.map(person => {
         const mine = entries.filter(e => belongsTo(e, person))

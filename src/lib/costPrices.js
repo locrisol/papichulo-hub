@@ -34,7 +34,7 @@ export function borrowedCost(costPrices, productId) {
     return !!(costPrices || []).find(c => c.product_id === productId)?.borrowed
 }
 
-// One product's cost at one restaurant, for its Prices page. Returns
+// One product's cost at one restaurant, for its Versions page. Returns
 // { data: the row or null, error }.
 export function readCostOf(restaurantId, productId) {
     return supabase.from('cost_prices')

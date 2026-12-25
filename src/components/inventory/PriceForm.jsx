@@ -15,7 +15,7 @@
 // per case that was entered wrong, which otherwise quietly moves the cost of
 // every dish the product goes into.
 import { fmtMoney } from '@/lib/format'
-import { labelClass, fieldClass, fieldError, primaryButton, secondaryButton } from '@/lib/controlStyles'
+import { labelClass, fieldClass, fieldError, lockedField, primaryButton, secondaryButton } from '@/lib/controlStyles'
 import { numberField } from '@/lib/numberInput'
 import { perUnitPreview, needsCode } from '@/lib/productPrice'
 import ErrorBanner from '@/components/ui/ErrorBanner'
@@ -26,7 +26,12 @@ import ErrorBanner from '@/components/ui/ErrorBanner'
 // product and saying who you buy it from used to be three trips, and one of
 // them was hunting the product back down in a list. Two copies of these boxes
 // would have drifted the first time either was touched.
-export function PriceFields({ formData, onChange, errors = {}, suppliers, unit }) {
+// lockSupplier and lockCode show the supplier and the code as they are and do
+// not let them be changed: a new size for a version that is already there is
+// that version's supplier and code, and a different code would be a different
+// version. Apart, because a version with no code has none to lock, and a box
+// locked empty would leave a supplier that needs codes with no way to save.
+export function PriceFields({ formData, onChange, errors = {}, suppliers, unit, lockSupplier = false, lockCode = false }) {
   const isCase = formData.purchase_type === 'case'
   const previewPerUnit = perUnitPreview(formData)
 
@@ -38,7 +43,8 @@ export function PriceFields({ formData, onChange, errors = {}, suppliers, unit }
           <select
             value={formData.supplier_id}
             onChange={e => onChange('supplier_id', e.target.value)}
-            className={fieldClass}
+            disabled={lockSupplier}
+            className={lockSupplier ? `${lockedField} w-full px-3 py-2.5 text-base` : fieldClass}
           >
             <option value="">Pick a supplier</option>
             {suppliers.map(s => (
@@ -82,7 +88,8 @@ export function PriceFields({ formData, onChange, errors = {}, suppliers, unit }
           value={formData.supplier_code}
           onChange={e => onChange('supplier_code', e.target.value)}
           placeholder="e.g. CHKN-BRS-5KG"
-          className={fieldClass}
+          readOnly={lockCode}
+          className={lockCode ? `${lockedField} w-full px-3 py-2.5 text-base` : fieldClass}
         />
         {errors.supplier_code && (
           <p className={fieldError}>{errors.supplier_code}</p>
@@ -149,7 +156,7 @@ export function PriceFields({ formData, onChange, errors = {}, suppliers, unit }
 // loose, and the arithmetic behind both lives in lib/productPrice.
 export default function PriceForm({
   problem,
-  formData, onChange, onSubmit, onCancel, submitLabel, errors, suppliers, unit, saving = false,
+  formData, onChange, onSubmit, onCancel, submitLabel, errors, suppliers, unit, saving = false, lockSupplier = false, lockCode = false,
 }) {
   return (
     <form onSubmit={onSubmit}>
@@ -159,6 +166,8 @@ export default function PriceForm({
         errors={errors}
         suppliers={suppliers}
         unit={unit}
+        lockSupplier={lockSupplier}
+        lockCode={lockCode}
       />
 
       {/* Beside the button that caused it. A message written at the top of

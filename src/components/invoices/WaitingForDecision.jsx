@@ -17,6 +17,7 @@ import { card, cardHeader, rowButton, badge } from '@/lib/controlStyles'
 import ErrorBanner from '@/components/ui/ErrorBanner'
 import Notice from '@/components/ui/Notice'
 import MatchLineModal from '@/components/invoices/MatchLineModal'
+import LeaveLineModal from '@/components/invoices/LeaveLineModal'
 import SendForReviewModal from '@/components/inventory/SendForReviewModal'
 import { useRecountBadges } from '@/context/badges'
 import SupplierBadge from '@/components/ui/SupplierBadge'
@@ -88,6 +89,7 @@ export default function WaitingForDecision({ restaurantId, refresh: imported = 0
     const [busy, setBusy] = useState('')
     const [matching, setMatching] = useState(null)
     const [sending, setSending] = useState(null)
+    const [leaving, setLeaving] = useState(null)
     const [refresh, setRefresh] = useState(0)
     // What is waiting on a review here: its lines are the owners' question.
     const [sent, setSent] = useState([])
@@ -212,6 +214,17 @@ export default function WaitingForDecision({ restaurantId, refresh: imported = 0
                 />
             )}
 
+            {leaving && (
+                <LeaveLineModal
+                    row={leaving}
+                    onClose={() => setLeaving(null)}
+                    onLeave={async category => {
+                        setLeaving(null)
+                        await run(`leave-${leaving.stored.id}`, () => writer.leaveOne(leaving, category))
+                    }}
+                />
+            )}
+
             {sending && (
                 <SendForReviewModal
                     row={sending}
@@ -255,7 +268,7 @@ export default function WaitingForDecision({ restaurantId, refresh: imported = 0
                                         onBuyBoth={() => run(`both-${row.stored.id}`, () => writer.buyBoth(row))}
                                         onMatch={() => setMatching(row)}
                                         onNotStock={() => run(`skip-${row.stored.id}`, () => notStock(row))}
-                                        onLeave={() => run(`leave-${row.stored.id}`, () => writer.leaveOne(row))}
+                                        onLeave={() => setLeaving(row)}
                                         onSend={() => setSending(row)}
                                     />
                                 ))}

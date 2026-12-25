@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
     ABSENCE_KINDS, kindLabel, takesHours, coversDate, absencesOn, absenceOn, absenceDays,
     absenceRange, overlappingAbsence, absenceProblem, sortAbsences, nextAbsence, holidayHoursInWeek,
+    wholeDayOn,
 } from '@/lib/absences'
 
 const away = (extra = {}) => ({
@@ -101,6 +102,25 @@ describe('who is away on a day', () => {
         expect(absencesOn(declined, 'e1', '2026-08-25')).toEqual([])
     })
 
+})
+
+// The Timesheet cell asks this and the mail and PDF rank the same way, so a
+// sick day put inside a holiday reads sick on the screen and in what is sent.
+describe('the whole day that names a day', () => {
+    it('takes sick over a holiday it sits inside, whichever came first', () => {
+        const holiday = away({ id: 'h' })
+        const sick = away({ id: 's', kind: 'sick', starts_on: '2026-08-25', ends_on: '2026-08-25' })
+        expect(wholeDayOn([holiday, sick], 'e1', '2026-08-25').id).toBe('s')
+        expect(wholeDayOn([sick, holiday], 'e1', '2026-08-25').id).toBe('s')
+        expect(wholeDayOn([holiday, sick], 'e1', '2026-08-26').id).toBe('h')
+    })
+
+    it('leaves a part day out, and keeps the first of two of a kind', () => {
+        const part = away({ id: 'p', kind: 'sick', can_work_to: '14:00' })
+        expect(wholeDayOn([part, away({ id: 'h' })], 'e1', '2026-08-25').id).toBe('h')
+        expect(wholeDayOn([away({ id: '1' }), away({ id: '2' })], 'e1', '2026-08-25').id).toBe('1')
+        expect(wholeDayOn([part], 'e1', '2026-08-25')).toBeNull()
+    })
 })
 
 describe('two stretches running into each other', () => {

@@ -32,17 +32,29 @@ function lines(rows) {
 }
 let inserted
 let written
+// What a write to invoice_lines answers, for a save that does not go through.
+let refused
 const db = {
     from: vi.fn(table => {
         if (table === 'invoice_lines') {
             const q = lines(tables.invoice_lines)
             q.update = vi.fn(row => {
-                written.push({ table, row })
-                return makeQuery({ data: null, error: null })
+                const write = { table, row }
+                written.push(write)
+                const answer = makeQuery({ data: null, error: refused })
+                answer.eq = vi.fn((column, value) => { write.where = [column, value]; return answer })
+                return answer
             })
             return q
         }
         const q = makeQuery({ data: tables[table] || [], error: null })
+        q.update = vi.fn(row => {
+            const write = { table, row }
+            written.push(write)
+            const answer = makeQuery({ data: null, error: null })
+            answer.eq = vi.fn((column, value) => { write.where = [column, value]; return answer })
+            return answer
+        })
         q.insert = vi.fn(row => {
             inserted.push({ table, row })
             return makeQuery({ data: { id: 'q1' }, error: null })
@@ -68,6 +80,7 @@ beforeEach(() => {
     me = { id: 'u1', role: 'store_manager' }
     inserted = []
     written = []
+    refused = null
     emailTheReview.mockClear()
     tables = {
         suppliers: [{ id: 's1', name: 'Sysco Ireland', category: 'food' }],
@@ -255,5 +268,76 @@ describe('a code nobody has bought before', () => {
         expect(screen.getByText('Something new, code 5019120, sent Fri 2 Oct')).toBeInTheDocument()
         expect(screen.queryByText('Never bought before')).toBeNull()
         expect(screen.queryByText('Waiting for a decision:')).toBeNull()
+    })
+})
+
+// A line left out still counts in its week, so whoever leaves it says as what.
+describe('leaving a line out', () => {
+    const CUPS = () => ({
+        ...line('l1', '5019120', 'PAPER CUPS 12OZ', 20), category: 'food', vat_amount: 4.6, deposit_amount: 1,
+    })
+
+    async function open() {
+        me = { id: 'u2', role: 'owner' }
+        renderWithRouter(<Section />)
+        await userEvent.click(await screen.findByRole('button', { name: 'Leave this one' }))
+        return within(screen.getByRole('dialog'))
+    }
+
+    it('asks what it was, with the guess picked and the amount that counts', async () => {
+        tables.invoice_lines = [CUPS()]
+        const dialog = await open()
+        expect(dialog.getByText('PAPER CUPS 12OZ')).toBeInTheDocument()
+        expect(dialog.getByText('Sysco Ireland')).toBeInTheDocument()
+        expect(dialog.getByText('€25.60')).toBeInTheDocument()
+        expect(dialog.getByText(/The cost still counts in its week/)).toHaveTextContent('Only this line is left, and the code is asked about again next time')
+        expect(within(dialog.getByRole('group', { name: 'Category' })).getAllByRole('button').map(b => b.textContent))
+            .toEqual(['Food', 'Packaging', 'Cleaning', 'Other'])
+        expect(dialog.getByRole('button', { name: 'Food' })).toHaveAttribute('aria-pressed', 'true')
+        expect(written).toEqual([])
+    })
+
+    it('writes nothing when cancelled', async () => {
+        tables.invoice_lines = [CUPS()]
+        const dialog = await open()
+        await userEvent.click(dialog.getByRole('button', { name: 'Packaging' }))
+        await userEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+        expect(screen.queryByRole('dialog')).toBeNull()
+        expect(written).toEqual([])
+    })
+
+    it('writes the decision and the same category in one go on that line only', async () => {
+        tables.invoice_lines = [CUPS(), { ...line('l2', '5019121', 'BLUE ROLL', 8), category: 'food' }]
+        me = { id: 'u2', role: 'owner' }
+        renderWithRouter(<Section />)
+        await userEvent.click((await screen.findAllByRole('button', { name: 'Leave this one' }))[0])
+        await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Leave this one' }))
+        await waitFor(() => expect(written).toHaveLength(1))
+        expect(written[0]).toEqual({
+            table: 'invoice_lines',
+            row: expect.objectContaining({ category: 'food', decision: 'ignored', decided_by: 'u2' }),
+            where: ['id', 'l1'],
+        })
+    })
+
+    it('files the invoice again when the category changes', async () => {
+        tables.invoice_lines = [{ ...CUPS(), category: 'packaging' }]
+        const dialog = await open()
+        await userEvent.click(dialog.getByRole('button', { name: 'Cleaning' }))
+        await userEvent.click(dialog.getByRole('button', { name: 'Leave this one' }))
+        await waitFor(() => expect(written.find(w => w.table === 'invoices')).toBeTruthy())
+        expect(written[0]).toMatchObject({ row: { category: 'cleaning', decision: 'ignored' }, where: ['id', 'l1'] })
+        // What the lines say once read back, which this pretend table leaves as they were.
+        expect(written.find(w => w.table === 'invoices'))
+            .toEqual({ table: 'invoices', row: { category: 'packaging' }, where: ['id', 'i1'] })
+    })
+
+    it('says so when it does not save', async () => {
+        tables.invoice_lines = [CUPS()]
+        refused = { message: 'Failed to fetch' }
+        const dialog = await open()
+        await userEvent.click(dialog.getByRole('button', { name: 'Leave this one' }))
+        expect(await screen.findByRole('alert')).toBeInTheDocument()
+        expect(written.some(w => w.table === 'invoices')).toBe(false)
     })
 })
