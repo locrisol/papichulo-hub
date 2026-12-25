@@ -23,12 +23,20 @@
 // costs. The line carries `items` so the matching allows for each tin having
 // its own half cent.
 //
+// **A credit prints the line's whole amount where a UNITS line has its price.**
+// 2 cases and 2 tins at 52.50 is 14 tins at 3.75, so the price per tin is the
+// value over the tins, and it has to come out in whole cents. A credit of one
+// tin, or one that does print the price per tin, reads the same as an invoice.
+//
 // **A deposit is checked, not trusted.** The drinks that carry one start
 // DRSP; containers times 0.15 (500 ml or less) or 0.25 must come to the DRS
-// TOTAL printed, or the deposit is unread and the document does not go in.
+// TOTAL printed, or the deposit is unread and the document does not go in. A
+// credit may also mark the line with the rate, # for 0.15 and * for 0.25,
+// which has to be the rate worked out. An invoice does not print it.
 //
 // Anything not seen on a real Henderson document yet (a discount, a line with
-// both cases and units) stops the import rather than being guessed at.
+// both cases and units on an invoice) stops the import rather than being
+// guessed at.
 
 import { num, round2, round4 } from '@/lib/format'
 import {
@@ -44,6 +52,8 @@ const BANDS = { MAIN: 'ambient', FROZEN: 'frozen', CHILLED: 'chilled' }
 const DEPOSIT_SMALL = 0.15
 const DEPOSIT_LARGE = 0.25
 const SMALL_CONTAINER = 0.5
+// Their marks in the DRS column of a line, and the rate each stands for.
+const DEPOSIT_MARKS = { '#': DEPOSIT_SMALL, '*': DEPOSIT_LARGE }
 
 const tidy = text => mend(text).replace(/\s+/g, ' ').trim()
 const noZeros = text => String(text).replace(/^0+(?=\d)/, '')
@@ -125,7 +135,7 @@ export function recognisesHenderson(items) {
 
 // One row of the table, or null if it carries no code. A row that does and
 // cannot be read comes back as { blocked } with the reason in plain words.
-function readLine(text, cols, storage) {
+function readLine(text, cols, storage, kind) {
     // The code is the first six digits on its own after the size starts. The
     // price can sit left of its own heading (a credit's does), so the figures
     // are what comes after the code rather than after WSP.
@@ -159,8 +169,13 @@ function readLine(text, cols, storage) {
         figures[name].push(w.text)
     }
 
-    if (figures.DISC.length || figures.DRS.length || (cases != null && units != null)) {
-        return { blocked: `Code ${code[1]} has ${figures.DISC.length ? 'a discount' : figures.DRS.length ? 'a deposit figure on the line' : 'both cases and units'} on it, which has not been seen on a Henderson invoice yet, so it is not read.` }
+    // One of their two marks, on a credit, is all the deposit column is allowed
+    // to hold.
+    const mark = figures.DRS.join(' ')
+    const strange = mark !== '' && (kind !== 'credit' || !Object.hasOwn(DEPOSIT_MARKS, mark))
+    const both = cases != null && units != null
+    if (figures.DISC.length || strange || (both && kind !== 'credit')) {
+        return { blocked: `Code ${code[1]} has ${figures.DISC.length ? 'a discount' : strange ? 'something in the deposit column' : 'both cases and units'} on it, which has not been seen on a Henderson invoice yet, so it is not read.` }
     }
     const wsp = money(figures.WSP.join(''))
     const value = money(figures.VALUE.join(''))
@@ -175,35 +190,67 @@ function readLine(text, cols, storage) {
         return { blocked: `Code ${code[1]} is sold by the tin but its pack size is not one the Hub can read, so it is not read.` }
     }
 
+    // What the quantity counts and what one of them costs: cases at the case
+    // price, or tins at the price per tin.
+    let qty = units != null ? units : cases
+    let price = wsp
+    if (units != null && kind === 'credit') {
+        if (Math.abs(wsp) === Math.abs(value)) {
+            if (both && Math.sign(cases) !== Math.sign(units)) {
+                return { blocked: `The cases and units on code ${code[1]} do not go the same way, so it is not read.` }
+            }
+            qty = (cases ?? 0) * items + units
+            const cents = Math.round(value * 100)
+            if (cents * qty < 0) {
+                return { blocked: `The quantity and the amount on code ${code[1]} do not go the same way, so it is not read.` }
+            }
+            if (!qty || cents % qty !== 0) {
+                return { blocked: `The amount on code ${code[1]} does not divide into a price per tin, so it is not read.` }
+            }
+            price = cents / qty / 100
+        } else if (both) {
+            return { blocked: `Code ${code[1]} has both cases and units and a price that is not the line's amount, so it is not read.` }
+        }
+    }
+
     const line = {
         code: code[1],
         description,
         vat_code: vatCode || null,
         pack_size: size || null,
         pack,
-        cases: units != null ? 0 : cases,
-        units: units != null ? units : 0,
+        cases: cases ?? 0,
+        units: units ?? 0,
         // A tin priced up to the case it came from, to four places so the
         // half cent on each tin is kept.
-        price_per_case: units != null ? round4(wsp * items) : wsp,
+        price_per_case: units != null ? round4(price * items) : price,
         value,
         storage: DEPARTMENTS[dept] || storage || null,
     }
     if (units != null) line.items = items
-    return { line, qty: units != null ? units : cases, price: wsp }
+    if (mark && depositRate(line) !== DEPOSIT_MARKS[mark]) {
+        return { blocked: `Code ${code[1]} is marked ${mark} for a deposit, which does not match what is on the line, so it is not read.` }
+    }
+    return { line, qty, price }
 }
 
 // ---------------------------------------------------------------------------
 // The deposit
 // ---------------------------------------------------------------------------
 
-// Containers times the charge for the drinks that start DRSP, with the sign of
-// the document. Null where a drink's pack cannot be counted.
-function depositOn(line, kind) {
+// The charge on each container of a line: nothing unless it starts DRSP, and
+// null where a drink's pack cannot be counted.
+function depositRate(line) {
     if (!/^DRSP\b/i.test(line.description)) return 0
-    const count = line.pack?.count
-    if (!(count > 0) || line.units || !line.pack.unit) return null
-    const rate = line.pack.unit === 'Litre' && line.pack.size <= SMALL_CONTAINER + 1e-9 ? DEPOSIT_SMALL : DEPOSIT_LARGE
+    if (!(line.pack?.count > 0) || line.units || !line.pack.unit) return null
+    return line.pack.unit === 'Litre' && line.pack.size <= SMALL_CONTAINER + 1e-9 ? DEPOSIT_SMALL : DEPOSIT_LARGE
+}
+
+// Containers times that charge, with the sign of the document.
+function depositOn(line, kind) {
+    const rate = depositRate(line)
+    if (!rate) return rate
+    const count = line.pack.count
     return round2(Math.abs(num(line.cases)) * count * rate) * (kind === 'credit' ? -1 : 1)
 }
 
@@ -249,11 +296,14 @@ export function readHendersonInvoice(items) {
         if (HEADING.test(row.text)) { cols = columnsOf(row.text); inTable = !!cols; continue }
         if (/^\s*PAGE\s+\d+\s+SALES ORDER/i.test(row.text) || /^\s*GOODS\s/.test(row.text)) { inTable = false; continue }
         if (!inTable) continue
+        // The note of the invoice a credit is against, whose number is six
+        // digits and would otherwise be taken for a code.
+        if (/CREDIT AGAINST INVOICE/i.test(row.text)) continue
 
         const band = /^\s*FOODSERVICE\s+(\w+)\s*$/i.exec(row.text)
         if (band) { storage = BANDS[band[1].toUpperCase()] || null; continue }
 
-        const got = readLine(row.text, cols, storage)
+        const got = readLine(row.text, cols, storage, kind)
         if (!got) continue
         if (got.blocked) { blocks.push(got.blocked); continue }
         built.push(got)
