@@ -1,5 +1,5 @@
-import { useState, useEffect, Fragment, useCallback } from 'react'
-import { useParams } from 'react-router-dom'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { useParams, Link } from 'react-router-dom'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/context/auth'
 import { useRestaurant } from '@/context/restaurant'
@@ -12,39 +12,47 @@ import PriceCountUnitsEditor from '@/components/inventory/PriceCountUnitsEditor'
 import { friendlyError } from '@/lib/errors'
 import { claimCode } from '@/lib/invoiceReview'
 import {
-    tableHeadRow, tableHeadCell, tableCard, badge, card, cardHeader, rowButton, primaryButton, toneBadge,
+    card, cardHeader, rowButton, primaryButton, toneBadge, infoNote,
 } from '@/lib/controlStyles'
 import { useConfirm } from '@/context/confirm'
 import BackButton from '@/components/ui/BackButton'
 import ErrorBanner from '@/components/ui/ErrorBanner'
+import Notice from '@/components/ui/Notice'
 import PageHeader from '@/components/ui/PageHeader'
 import ProductPriceHistory from '@/components/inventory/ProductPriceHistory'
 import { useSaveOnce } from '@/components/ui/useSaveOnce'
-import SupplierBadge from '@/components/ui/SupplierBadge'
+import VersionCard from '@/components/inventory/VersionCard'
 import KeptHerePanel from '@/components/inventory/KeptHerePanel'
 import { productsWithCode } from '@/lib/versionCodes'
 import { readCostOf } from '@/lib/costPrices'
 import { standingOf } from '@/lib/recommended'
 import { costsFromTheList, versionLabel } from '@/lib/brandVersions'
+import { sizesByVersion } from '@/lib/versionSizes'
+import { can, BRAND_CHOICES } from '@/lib/access'
 
-// Every price we can buy one product at, for the restaurant you are working in.
+// Every version of one product, and every price we can buy it at, for the
+// restaurant you are working in.
 //
-// A product comes from more than one supplier, and the same supplier sells it in
-// more than one way, so there are usually several rows here. What makes them
-// different is the supplier, whether it is a case or loose, and the pack size.
+// One code is one version, and a version can be bought in more than one size
+// (a case and loose, a 5 kg and a 15 kg case), so each version is a card and
+// its sizes sit inside it. A product comes from more than one supplier too,
+// which is more cards.
 //
-// Exactly one of them is marked preferred, and that single row is what the whole
-// app costs from: menu item margins, waste value, stock take value and the food
-// cost on the dashboard all follow it. Changing which one is preferred changes
-// every one of those numbers, which is why it is a deliberate action and not
-// just whichever price is cheapest.
+// Exactly one price is what the whole app costs from: menu item margins, waste
+// value, stock take value and the food cost on the dashboard all follow it.
+// Changing which one is preferred changes every one of those numbers, which is
+// why it is a deliberate action and not just whichever price is cheapest.
 //
 // Prices are per restaurant. Both restaurants sell the same dish at the same
 // price, but they can buy the ingredient from different suppliers, so the cost
-// and the margin differ by restaurant while the selling price does not.
-export default function ProductPricesPage() {
+// and the margin differ by restaurant while the selling price does not. The
+// versions are the brand's, the same at both.
+export default function ProductVersionsPage() {
     const { id } = useParams()
     const { user } = useAuth()
+    // Owners and the super admin change the Recommended list, so for them the
+    // link goes straight to this product on it. The same rule as Products.
+    const keepsTheList = can(user, BRAND_CHOICES)
     const { activeRestaurant } = useRestaurant()
     const confirm = useConfirm()
 
@@ -53,11 +61,16 @@ export default function ProductPricesPage() {
     // For a product with a recommended set the database chooses the row it
     // costs from, so the page says which and offers no choice.
     const [versions, setVersions] = useState([])
+    // The other codes each version goes by, by version id, beside its own.
+    const [codes, setCodes] = useState({})
     const [costRow, setCostRow] = useState(null)
     const [prices, setPrices] = useState([])
     const [suppliers, setSuppliers] = useState([])
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState('')
+    // The join under way and what to say once it is done.
+    const [joinBusy, setJoinBusy] = useState(false)
+    const [said, setSaid] = useState('')
     // Kept apart from the page's error above. That one is for something that
     // would not load, which belongs at the top because there is nothing else up
     // there to read. This is for a save that would not go through, and it
@@ -70,6 +83,11 @@ export default function ProductPricesPage() {
     const [editingPrice, setEditingPrice] = useState(null)
     const [formData, setFormData] = useState(emptyForm())
     const [formatsForPriceId, setFormatsForPriceId] = useState(null)
+    // The version a new price was started from, with + Another size or + Add a
+    // price. Its supplier and code are filled in and not changed here: a
+    // different code is a different version, and that is + Add a version.
+    const [lockedTo, setLockedTo] = useState(null)
+    const formCard = useRef(null)
     // Bumped whenever a price moves here, so the chart above the rows reads
     // its events again. See recordPrice.
     const [historyVersion, setHistoryVersion] = useState(0)
@@ -137,13 +155,25 @@ export default function ProductPricesPage() {
         if (error) setError(friendlyError(error))
         else setPrices(data)
         // Read after the prices, which may have just moved the cost.
-        const [{ data: vs }, { data: cost }] = await Promise.all([
+        const [{ data: vs, error: versionsErr }, { data: cost }] = await Promise.all([
             supabase.from('product_versions')
                 .select('id, product_id, supplier_id, supplier_code, name, is_recommended, is_active, fallback_rank')
                 .eq('product_id', id),
             readCostOf(activeRestaurant.id, id),
         ])
+        // Said, because without the versions every price would fall into
+        // Other prices with no card to add a size to, and look like the truth.
+        if (versionsErr) setError(friendlyError(versionsErr))
         setVersions(vs || [])
+        // Once for every version, rather than a read per card.
+        if (vs?.length) {
+            const { data: more, error: codesErr } = await supabase.from('version_codes')
+                .select('version_id, code').in('version_id', vs.map(v => v.id)).order('code')
+            if (codesErr) setError(friendlyError(codesErr))
+            const byVersion = {}
+            for (const c of more || []) byVersion[c.version_id] = [...(byVersion[c.version_id] || []), c.code]
+            setCodes(byVersion)
+        } else setCodes({})
         setCostRow(cost || null)
         setLoading(false)
         }, [activeRestaurant, id])
@@ -337,12 +367,32 @@ export default function ProductPricesPage() {
         setFormProblem('')
         setFormData(emptyForm())
         setEditingPrice(null)
+        setLockedTo(null)
+        // A join said earlier is old news once something else is done.
+        setSaid('')
         setShowForm(false)
         setErrors({})
     }
 
+    // A new price for a version that is already there: its supplier and code
+    // are filled in and locked, so what is typed is only the size and price.
+    function startAddTo(version) {
+        resetForm()
+        setFormData({ ...emptyForm(), supplier_id: version.supplier_id || '', supplier_code: version.supplier_code || '' })
+        setLockedTo(version)
+        setShowForm(true)
+    }
+
+    // The form sits above the versions, so from a card down the page it would
+    // open out of sight.
+    useEffect(() => {
+        if (showForm && lockedTo) formCard.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    }, [showForm, lockedTo])
+
     function startEdit(price) {
         setFormProblem('')
+        setSaid('')
+        setLockedTo(null)
         setFormData({
             supplier_id: price.supplier_id,
             purchase_type: price.purchase_type,
@@ -384,6 +434,7 @@ export default function ProductPricesPage() {
     }
 
     async function removePrice(price) {
+        setSaid('')
         const ok = await confirm({
             title: 'Remove this price?',
             message: fromTheList
@@ -425,7 +476,15 @@ export default function ProductPricesPage() {
     // its place on the list and whether recipes cost from it; otherwise
     // preferred, or the button that makes it so. A plain function, so the
     // phone card and the table say the same.
-    function costChoice(price, buttonClass = '') {
+    //
+    // Inside a version's card the card already says where the version stands,
+    // so a size there only says whether recipes cost from it.
+    function costChoice(price, underVersion = false) {
+        if (fromTheList && underVersion) {
+            return costRow?.own_price_id === price.id
+                ? <span className="text-xs font-semibold text-green-700">★ Recipes cost from this</span>
+                : null
+        }
         if (fromTheList) {
             const said = standing(price)
             return (
@@ -439,7 +498,63 @@ export default function ProductPricesPage() {
         }
         return price.is_preferred
             ? <span className="text-xs font-semibold text-green-700">★ Preferred</span>
-            : <button onClick={() => setAsPreferred(price)} className={`${rowButton('good')} ${buttonClass}`}>Set as preferred</button>
+            : <button onClick={() => setAsPreferred(price)} className={rowButton('good')}>Set as preferred</button>
+    }
+
+    // A version with every code it goes by, so two with the same name can be
+    // told apart when asking which one it is the same thing as.
+    function named(v) {
+        const every = [v.supplier_code, ...(codes[v.id] || [])].filter(Boolean)
+        return every.length ? `${versionLabel(v, product)} (${every.join(', ')})` : versionLabel(v, product)
+    }
+
+    // Two that are one thing are joined by an owner (21 October 2026): two
+    // codes from one supplier started apart, so their allergens, pictures and
+    // place on the list are said twice. The one pressed joins the one picked
+    // (merge_versions), which keeps its own words and takes the other's codes,
+    // prices and pictures. Says whether they were joined, and if not why, so
+    // the card can close or say it beside the buttons: an owner down at the
+    // third card on a phone would not see the banner at the top.
+    async function joinVersions(fold, keep) {
+        const ok = await confirm({
+            title: 'Join these two versions?',
+            message: `${named(fold)} joins ${named(keep)} and they are one version from now on, at every restaurant. This cannot be undone.`,
+            details: [
+                { label: 'Codes', value: 'Both, on the one version' },
+                { label: 'Prices', value: 'Each restaurant keeps its price for each code' },
+                { label: 'Allergens', value: `Those of ${named(keep)}, or of the other if it has none` },
+                { label: 'Pictures', value: 'Both, up to four' },
+                { label: 'Recommended list', value: `Where ${named(keep)} is now` },
+            ],
+            confirmLabel: 'Join them',
+        })
+        if (!ok) return { ok: false }
+        setJoinBusy(true)
+        setSaid('')
+        const { error: failed } = await supabase.rpc('merge_versions', { keep: keep.id, fold: fold.id })
+        setJoinBusy(false)
+        if (failed) return { ok: false, problem: friendlyError(failed) }
+        setSaid(`${named(fold)} is part of ${versionLabel(keep, product)} now.`)
+        fetchPrices()
+        return { ok: true }
+    }
+    const joinOptions = v => (keepsTheList
+        ? versions.filter(o => o.id !== v.id && o.supplier_id === v.supplier_id).map(o => ({ ...o, label: named(o) }))
+        : [])
+
+    const { cards, leftover } = sizesByVersion(product, versions, prices)
+    // The row recipes cost from, or for a product with no list the preferred one.
+    const isCostRow = p => (fromTheList ? costRow?.own_price_id === p.id : !!p.is_preferred)
+    const cardProps = {
+        product, unit: product?.unit, restaurantName: activeRestaurant?.name ?? '',
+        supplierNameOf: getSupplierName, isCostRow, costChoice,
+        editingId: editingPrice?.id,
+        onEdit: p => (editingPrice?.id === p.id ? resetForm() : startEdit(p)),
+        onPacks: p => setFormatsForPriceId(p.id),
+        onRemove: removePrice,
+        onAdd: startAddTo,
+        onJoin: joinVersions,
+        joinBusy,
     }
 
     return (
@@ -447,20 +562,21 @@ export default function ProductPricesPage() {
             <BackButton to="/catalogue/products" className="mb-4">Back to products</BackButton>
 
             <PageHeader
-                title={`Prices: ${product?.name || '...'}`}
-                subtitle={`${product ? `${product.section} · ${product.unit} · ` : ''}for ${activeRestaurant?.name ?? ''}`}
+                title={`Versions: ${product?.name || '...'}`}
+                subtitle={`${product ? `${product.section} · ${product.unit} · ` : ''}prices for ${activeRestaurant?.name ?? ''}`}
             >
                 <button
                     onClick={() => { resetForm(); setShowForm(true) }}
                     className={primaryButton()}
                 >
-                    + Add price
+                    + Add a version
                 </button>
             </PageHeader>
 
             {error && (
                 <ErrorBanner className="mb-4">{error}</ErrorBanner>
             )}
+            {said && <Notice tone="good" className="mb-4">{said}</Notice>}
 
             {/* Above the list on purpose. The rows below say what a thing
                 costs today, and the only question anybody opens this screen
@@ -474,22 +590,39 @@ export default function ProductPricesPage() {
                 refresh={historyVersion}
             />
 
-            <div className="bg-blue-50 text-blue-700 text-xs rounded-lg p-3 mb-4">
-                {fromTheList ? (
-                    <>
-                        {costRow
-                            ? <>Recipes cost it at {fmtMoney(parseFloat(costRow.price_per_unit))}, from {costVersion ? versionLabel(costVersion, product) : 'a recommended version'}
-                                {costRow.borrowed ? `, the other restaurant's price: ${activeRestaurant?.name} has not bought it yet.` : '.'}</>
-                            : 'No recommended version has a price yet, here or at the other restaurant.'}
-                        {' '}It is the dearest of the versions on the Recommended list, which is where they are chosen.
-                    </>
-                ) : (
-                    'Case and loose prices from the same supplier are kept separately. If a supplier sells both, add both, compare the cost per unit, and press Set as preferred on the one to use.'
+            <div className={`${infoNote} mb-4`}>
+                <p>
+                    {fromTheList ? (
+                        <>
+                            {costRow
+                                ? <>Recipes cost it at {fmtMoney(parseFloat(costRow.price_per_unit))}, from {costVersion ? versionLabel(costVersion, product) : 'a recommended version'}
+                                    {costRow.borrowed ? `, the other restaurant's price: ${activeRestaurant?.name} has not bought it yet.` : '.'}</>
+                                : 'No recommended version has a price yet, here or at the other restaurant.'}
+                            {' '}It is the dearest of the versions on the Recommended list, which is where they are chosen.
+                        </>
+                    ) : product?.recommends === 'any' ? (
+                        // Said as the old Versions dialog said it, since nothing
+                        // else on the page would.
+                        'The brand recommends any version of this product. Recipes cost it from the price marked preferred.'
+                    ) : (
+                        'Case and loose prices from the same supplier are kept separately. If a supplier sells both, add both, compare the cost per unit, and press Set as preferred on the one to use.'
+                    )}
+                </p>
+                {/* Not for a mix, which is made here and is on no list. */}
+                {product && !product.is_mix && (
+                    <div className="mt-2">
+                        <Link
+                            to={keepsTheList ? `/catalogue/recommended?product=${product.id}` : '/catalogue/recommended'}
+                            className={rowButton('edit')}
+                        >
+                            {keepsTheList ? 'Change on the Recommended list' : 'See the Recommended list'}
+                        </Link>
+                    </div>
                 )}
             </div>
 
             {showForm && !editingPrice && (
-                <div className={`${card} overflow-hidden mb-6`}>
+                <div ref={formCard} className={`${card} overflow-hidden mb-6`}>
                     <h3 className={cardHeader}>New price</h3>
                     <div className="p-6">
                         <PriceForm
@@ -503,154 +636,40 @@ export default function ProductPricesPage() {
                             errors={errors}
                             suppliers={suppliers}
                             unit={product?.unit}
+                            lockSupplier={!!lockedTo}
+                            lockCode={!!lockedTo?.supplier_code}
                         />
                     </div>
                 </div>
             )}
 
-            {loading ? (
+            {/* The product too: the cards are sorted by its recommendation, and
+                without it every price would land in Other prices for a moment. */}
+            {loading || !product ? (
                 <div className="text-sm text-muted">Loading prices...</div>
-            ) : prices.length === 0 ? (
+            ) : cards.length === 0 && leftover.length === 0 ? (
                 <div className={`${card} p-8 text-center`}>
                     <p className="text-sm text-muted">
-                        No prices yet for this product at {activeRestaurant?.name}. Press Add price to add the first one.
+                        No versions yet for this product. Press + Add a version to add the first one.
                     </p>
                 </div>
             ) : (
-                <>
-                {/* One card per supplier on a phone, the table from sm up.
-
-                    Seven columns will not fit on a 390px screen at any setting,
-                    so it was a sideways scroll, and the column furthest off the
-                    edge was the cost per unit: the one figure the page exists to
-                    show. A card puts the supplier and that cost on the same
-                    line, which is the comparison actually being made, and the
-                    pack and code underneath where they belong.
-
-                    The table stays exactly as it was above sm, because reading
-                    four suppliers down a column really is easier there. */}
-                <div className="sm:hidden space-y-2">
-                    {prices.map(p => (
-                        <div
-                            key={p.id}
-                            className={`rounded-lg border p-3 ${p.is_preferred
-                                ? 'border-green-700 bg-green-50'
-                                : 'border-border bg-white'}`}
-                        >
-                            <div className="flex items-baseline justify-between gap-3">
-                                <SupplierBadge name={getSupplierName(p.supplier_id)} />
-                                <span className="text-base font-semibold text-gray-900 whitespace-nowrap tabular-nums">
-                                    {fmtMoney(parseFloat(p.price_per_unit))}
-                                </span>
-                            </div>
-                            <div className="flex items-baseline justify-between gap-3 mt-0.5">
-                                <span className="text-xs text-muted">
-                                    {p.purchase_type === 'case'
-                                        ? `Case · ${parseFloat(p.units_per_case)} ${product?.unit} @ ${fmtMoney(p.price_per_case)}`
-                                        : 'Loose'}
-                                </span>
-                                <span className="text-xs text-muted whitespace-nowrap">
-                                    per {product?.unit || 'unit'}
-                                </span>
-                            </div>
-                            <p className="text-xs text-muted mt-0.5">
-                                {p.supplier_code || 'No supplier code'}
-                            </p>
-
-                            <div className="mt-2">{costChoice(p)}</div>
-
-                            <div className="flex flex-wrap gap-3 mt-2 pt-2 border-t border-border">
-                                <button
-                                    onClick={() => editingPrice?.id === p.id ? resetForm() : startEdit(p)}
-                                    className={rowButton('edit')}
-                                >
-                                    {editingPrice?.id === p.id ? 'Cancel' : 'Edit'}
-                                </button>
-                                <button onClick={() => setFormatsForPriceId(p.id)} className={rowButton()}>
-                                    Packs
-                                </button>
-                                <button onClick={() => removePrice(p)} className={rowButton('danger')}>
-                                    Remove
-                                </button>
-                            </div>
-                        </div>
+                <div className="space-y-4">
+                    {cards.map(({ version, prices: here }) => (
+                        <VersionCard
+                            key={version.id}
+                            {...cardProps}
+                            version={version}
+                            supplierName={getSupplierName(version.supplier_id)}
+                            codes={codes[version.id] || []}
+                            standing={standingOf(version, product, versions)}
+                            canAdd={suppliers.some(s => s.id === version.supplier_id)}
+                            prices={here}
+                            joinWith={joinOptions(version)}
+                        />
                     ))}
+                    {leftover.length > 0 && <VersionCard {...cardProps} prices={leftover} />}
                 </div>
-
-                <div className={`hidden sm:block ${tableCard}`}>
-                    <table className="w-full text-sm">
-                        <thead>
-                            <tr className={tableHeadRow}>
-                                <th className={`text-left px-4 py-3 ${tableHeadCell}`}>Supplier</th>
-                                <th className={`text-left px-4 py-3 ${tableHeadCell}`}>Type</th>
-                                <th className={`text-left px-4 py-3 ${tableHeadCell}`}>Supplier code</th>
-                                <th className={`text-left px-4 py-3 ${tableHeadCell}`}>Pack</th>
-                                <th className={`text-right px-4 py-3 ${tableHeadCell}`}>Cost / {product?.unit || 'Unit'}</th>
-                                <th className={`text-left px-4 py-3 ${tableHeadCell}`}>{fromTheList ? 'Recommended list' : 'Preferred'}</th>
-                                <th className={`text-left px-4 py-3 ${tableHeadCell}`}>Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {prices.map((p, i) => (
-                                <Fragment key={p.id}>
-                                    <tr
-                                        className={`border-b border-border ${p.is_preferred
-                                            ? 'bg-green-50'
-                                            : i % 2 === 0
-                                                ? 'bg-white'
-                                                : 'bg-gray-50'
-                                            }`}
-                                    >
-                                        <td className="px-4 py-3"><SupplierBadge name={getSupplierName(p.supplier_id)} /></td>
-                                        <td className="px-4 py-3">
-                                            <span className={`${badge} ${p.purchase_type === 'case'
-                                                ? 'bg-purple-50 text-purple-700'
-                                                : 'bg-amber-50 text-amber-700'
-                                                }`}>
-                                                {p.purchase_type === 'case' ? 'Case' : 'Loose'}
-                                            </span>
-                                        </td>
-                                        <td className="px-4 py-3 text-muted">{p.supplier_code || '—'}</td>
-                                        <td className="px-4 py-3 text-muted">
-                                            {p.purchase_type === 'case'
-                                                ? `${parseFloat(p.units_per_case)} ${product?.unit} @ ${fmtMoney(parseFloat(p.price_per_case))}`
-                                                : '—'}
-                                        </td>
-                                        <td className="px-4 py-3 font-medium text-gray-900 text-right tabular-nums">
-                                            {fmtMoney(parseFloat(p.price_per_unit))}
-                                        </td>
-                                        <td className="px-4 py-3">
-                                            {costChoice(p)}
-                                        </td>
-                                        <td className="px-4 py-3">
-                                            <div className="flex gap-3">
-                                                <button
-                                                    onClick={() => editingPrice?.id === p.id ? resetForm() : startEdit(p)}
-                                                    className={rowButton('edit')}
-                                                >
-                                                    {editingPrice?.id === p.id ? 'Cancel' : 'Edit'}
-                                                </button>
-                                                <button
-                                                    onClick={() => setFormatsForPriceId(p.id)}
-                                                    className={rowButton()}
-                                                >
-                                                    Packs
-                                                </button>
-                                                <button
-                                                    onClick={() => removePrice(p)}
-                                                    className={rowButton('danger')}
-                                                >
-                                                    Remove
-                                                </button>
-                                            </div>
-                                        </td>
-                                    </tr>
-                                </Fragment>
-                            ))}
-                        </tbody>
-                    </table>
-                </div>
-                </>
             )}
 
             {/* Under the prices, since it is the restaurant's own and not about

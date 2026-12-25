@@ -177,7 +177,7 @@ export function typedPrice(product, price, { restaurantId, userId, at = null, fi
 
 // What saving a price by hand puts on the graph, if anything.
 //
-// The Prices page and the product form wrote prices straight in and recorded
+// The Versions page and the product form wrote prices straight in and recorded
 // nothing, so the product's own line stayed on whatever an invoice last said
 // while every recipe had moved on. `before` is the row as it was, or nothing
 // for a new one.

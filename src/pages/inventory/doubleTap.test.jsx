@@ -46,7 +46,7 @@ vi.mock('@/context/scroll', () => ({ useKeepScroll: () => {} }))
 const { default: SuppliersPage } = await import('./SuppliersPage')
 const { default: MenuItemsPage } = await import('./MenuItemsPage')
 const { default: RecipePage } = await import('./RecipePage')
-const { default: ProductPricesPage } = await import('./ProductPricesPage')
+const { default: ProductVersionsPage } = await import('./ProductVersionsPage')
 
 // The ingredient picker keeps its highlighted row in view, and jsdom does not
 // scroll.
@@ -123,10 +123,10 @@ describe('a second tap on Save', () => {
     it('adds one price', async () => {
         const clicker = userEvent.setup()
         renderWithRouter(
-            <Routes><Route path="/catalogue/products/:id/prices" element={<ProductPricesPage />} /></Routes>,
-            { route: '/catalogue/products/p1/prices' },
+            <Routes><Route path="/catalogue/products/:id/versions" element={<ProductVersionsPage />} /></Routes>,
+            { route: '/catalogue/products/p1/versions' },
         )
-        await clicker.click(await screen.findByRole('button', { name: '+ Add price' }))
+        await clicker.click(await screen.findByRole('button', { name: '+ Add a version' }))
         await clicker.selectOptions(box(screen, 'Supplier', 'select'), 's1')
         await clicker.type(box(screen, 'Supplier code'), '483508')
         await clicker.type(box(screen, 'Price per case (€)'), '11.5')

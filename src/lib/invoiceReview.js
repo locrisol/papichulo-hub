@@ -92,7 +92,7 @@ export async function readToDecide(restaurantId, { upTo = null, withSent = false
 // from now on.
 //
 // The import saves every code it meets, so a price typed with a code, on the
-// product form or the Prices page, carried the code while the code itself
+// product form or the Versions page, carried the code while the code itself
 // still pointed at nothing: a product made from a line on Review left that
 // line asking under Never bought before. Only a code with no price: anything
 // already joined is Review's to move, not a form's. A price that another code

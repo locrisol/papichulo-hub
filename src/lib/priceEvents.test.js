@@ -182,7 +182,7 @@ describe('a price typed in', () => {
     })
 })
 
-// Saved on the Prices page or the product form.
+// Saved on the Versions page or the product form.
 describe('typedPriceEvent', () => {
     const typed = { ...PRICE, price_per_case: 32.1, price_per_unit: 3.21 }
 
