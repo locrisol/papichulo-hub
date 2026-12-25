@@ -473,8 +473,19 @@ export function reviewWriter({ restaurantId, userId, data, rows, onSaid = () => 
     // ordered by mistake and sent back before any credit came, or a one off.
     // The next time the code turns up it is asked about again. Not stock is for
     // a code that is never stock, and there is nothing on screen to undo it.
-    async function leaveOne(row) {
-        return decide([row.stored.id], 'ignored')
+    //
+    // The money still counts, so whoever leaves it says what it was spent on:
+    // the category and the decision go in one write, so neither can be saved
+    // without the other.
+    async function leaveOne(row, category) {
+        const { error: e1 } = await supabase.from('invoice_lines')
+            .update({
+                category, decision: 'ignored', decided_at: new Date().toISOString(), decided_by: userId || null,
+            })
+            .eq('id', row.stored.id)
+        if (e1) return friendlyError(e1)
+        if (category !== row.stored.category) await refreshCategories([row.stored.invoice_id])
+        return null
     }
 
     // A delivery charge, a crate deposit, a fuel surcharge. They have codes and

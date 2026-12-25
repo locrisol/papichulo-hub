@@ -1,8 +1,8 @@
 import { fmtMoney } from '@/lib/format'
 import { fullDate } from '@/lib/dates'
-import { card, badge, rowButton } from '@/lib/controlStyles'
-import { invoiceCategory } from '@/lib/invoiceCategories'
-import { PILES, documentTotal } from '@/lib/invoiceImport'
+import { card, badge, rowButton, compactField } from '@/lib/controlStyles'
+import { invoiceCategory, INVOICE_CATEGORIES } from '@/lib/invoiceCategories'
+import { PILES, documentTotal, lineCost } from '@/lib/invoiceImport'
 import Notice from '@/components/ui/Notice'
 
 // One file, read, before anybody presses anything.
@@ -33,9 +33,16 @@ const STATE = {
 
 // `busy` holds every button that writes or decides while a file is being read
 // or the page is importing, so nothing is decided against lists about to change.
-export default function DocumentCard({ file, busy, onForget, onLinkAccount, onFillIn, onAllow, onAsNew }) {
+export default function DocumentCard({
+    file, busy, onForget, onLinkAccount, onFillIn, onAllow, onAsNew, onSpentOn,
+}) {
     const { name, state, doc, totals, piles, blocks, place, where, restaurantName } = file
     const look = STATE[state] || STATE.working
+    // A credit note's lines are never asked about after import, so this is the
+    // only chance to say what the guessed ones were.
+    const guessed = state === 'ready' && doc?.kind === 'credit'
+        ? (file.matched || []).filter(row => !row.product && Math.abs(lineCost(row.line)) > 0.004)
+        : []
 
     return (
         <div className={`${card} p-4`}>
@@ -218,6 +225,43 @@ export default function DocumentCard({ file, busy, onForget, onLinkAccount, onFi
                         </>
                     )}
                 </p>
+            )}
+
+            {guessed.length > 0 && (
+                <div className="border-t border-border mt-3 pt-3">
+                    <p className="text-xs text-muted mb-2">
+                        These lines have no product in the Hub. Say what the money was spent on. If the
+                        credit settles a delivery problem, it comes off what that delivery was filed under
+                        instead.
+                    </p>
+                    <ul className="space-y-3">
+                        {guessed.map(row => {
+                            const said = row.line.description || `code ${row.line.code}`
+                            const amount = fmtMoney(lineCost(row.line))
+                            return (
+                                <li key={row.line.line_no} className="flex flex-wrap items-center gap-2">
+                                    <span className="flex-1 basis-48 min-w-0 break-words text-sm text-gray-900">
+                                        {said}
+                                    </span>
+                                    <span className="text-sm font-bold text-gray-900 tabular-nums">{amount}</span>
+                                    <div className="w-36">
+                                        <select
+                                            value={row.category}
+                                            disabled={busy}
+                                            onChange={e => onSpentOn(row.line.line_no, e.target.value)}
+                                            aria-label={`Category for ${said}, ${amount}`}
+                                            className={compactField}
+                                        >
+                                            {INVOICE_CATEGORIES.map(c => (
+                                                <option key={c.value} value={c.value}>{c.label}</option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                </li>
+                            )
+                        })}
+                    </ul>
+                </div>
             )}
         </div>
     )

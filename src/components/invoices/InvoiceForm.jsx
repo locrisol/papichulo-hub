@@ -1,11 +1,11 @@
 import { Link } from 'react-router-dom'
 import { labelClass, fieldClass, lockedField, primaryButton, secondaryButton, hintClass } from '@/lib/controlStyles'
-import { INVOICE_CATEGORIES } from '@/lib/invoiceCategories'
 import { numberField } from '@/lib/numberInput'
 import { shortDate } from '@/lib/dates'
 import { fmtMoney } from '@/lib/format'
 import ErrorBanner from '@/components/ui/ErrorBanner'
 import CategoryBadges from '@/components/invoices/CategoryBadges'
+import CategoryPicker from '@/components/invoices/CategoryPicker'
 
 // The add and edit form for an invoice.
 //
@@ -48,31 +48,12 @@ export default function InvoiceForm({
                     </select>
                 </div>
 
-                {/* Buttons rather than a dropdown. A dropdown only shows the
-                    colour once the choice is already made, and browsers will not
-                    colour the options inside one in any way that can be relied
-                    on. With four buttons all the colours are visible while you
-                    are choosing, and on a phone it is one tap instead of two. */}
                 <div>
                     <label className={labelClass}>Category</label>
                     {readIn ? (
                         <CategoryBadges invoice={readIn} />
                     ) : (
-                        <div className="flex flex-wrap gap-2">
-                            {INVOICE_CATEGORIES.map(c => (
-                                <button
-                                    key={c.value}
-                                    type="button"
-                                    onClick={() => onChange('category', c.value)}
-                                    aria-pressed={formData.category === c.value}
-                                    className={`px-3 py-2 rounded-lg border text-sm font-semibold transition-colors ${
-                                        formData.category === c.value ? c.solid : `${c.soft} hover:brightness-95`
-                                    }`}
-                                >
-                                    {c.label}
-                                </button>
-                            ))}
-                        </div>
+                        <CategoryPicker value={formData.category} onChange={v => onChange('category', v)} />
                     )}
                 </div>
             </div>
