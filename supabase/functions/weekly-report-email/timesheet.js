@@ -249,13 +249,32 @@ export function peopleFor(team = [], entries = [], from, to) {
 }
 
 // The absence covering one date, if there is one.
+//
+// Two approved absences can cover one day, and the first row back from the
+// database used to win, so the mail could say something other than the
+// Timesheet screen. A whole day beats a part day, then sick, unpaid, holiday,
+// day off, event, lent (anything unknown last), then the order the rows came
+// in. The app's own is awayRank in absences.js, which the Timesheet screen
+// uses too, and a test holds the two together.
+const AWAY_ORDER = ['sick', 'unpaid', 'holiday', 'day_off', 'event', 'lent']
+function awayRank(kind) {
+    const i = AWAY_ORDER.indexOf(kind)
+    return i === -1 ? AWAY_ORDER.length : i
+}
 function awayOn(absences, employeeId, date) {
-    for (const away of absences) {
+    let best = null
+    for (const away of absences || []) {
         if (away.employee_id !== employeeId) continue
         if (away.status && away.status !== 'approved') continue
-        if (String(away.starts_on) <= date && String(away.ends_on) >= date) return away
+        if (!(String(away.starts_on) <= date && String(away.ends_on) >= date)) continue
+        if (best) {
+            const part = Number(partOf(away)) - Number(partOf(best))
+            const kind = awayRank(away.kind) - awayRank(best.kind)
+            if ((part || kind) >= 0) continue
+        }
+        best = away
     }
-    return null
+    return best
 }
 
 // Only part of the day: somebody who went home sick at three, or came in at

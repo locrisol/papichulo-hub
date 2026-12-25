@@ -947,6 +947,73 @@ describe('the browser and the function agree about a period', () => {
     })
 })
 
+// Two approved absences on one day (21 Dec 2026, found on live: a part day off
+// listed before a whole day sick made the mail say one sick day, not two). A
+// whole day beats a part day, then sick, unpaid, holiday, day off, event, lent.
+// Both copies are run over every case, in both orders where order could matter.
+describe('two absences on one day, in the mail and the PDF alike', () => {
+    const on = (kind, extra = {}) => ({
+        employee_id: 'e1', kind, status: 'approved',
+        starts_on: '2026-10-28', ends_on: '2026-10-28', ...extra,
+    })
+    const partOff = on('day_off', { can_work_from: '09:00:00', can_work_to: '14:00:00' })
+    const run = absences => {
+        const args = { people: [aoife], entries: [], absences, dates: DATES }
+        const fromFunction = personPeriod(args)
+        expect(appPersonPeriod(args)).toEqual(fromFunction)
+        const [first] = fromFunction
+        return { first, day: first.days.find(d => d.date === '2026-10-28') }
+    }
+
+    it('reads a whole day sick over a part day off listed first', () => {
+        const { first, day } = run([partOff, on('sick')])
+        expect(day).toMatchObject({ away: 'sick', part: false })
+        expect(first.sickDays).toBe(1)
+        expect(first.sickParts).toBe(0)
+    })
+
+    it('reads the same with the whole day listed first', () => {
+        const { first, day } = run([on('sick'), partOff])
+        expect(day).toMatchObject({ away: 'sick', part: false })
+        expect(first.sickDays).toBe(1)
+        expect(first.sickParts).toBe(0)
+    })
+
+    it('reads a whole day holiday over a part day sick', () => {
+        const part = on('sick', { can_work_to: '15:00:00' })
+        for (const rows of [[part, on('holiday')], [on('holiday'), part]]) {
+            const { first, day } = run(rows)
+            expect(day).toMatchObject({ away: 'holiday', part: false })
+            expect(first.sickParts).toBe(0)
+            expect(first.sickDays).toBe(0)
+        }
+    })
+
+    it('reads two whole days as sick either way round', () => {
+        for (const rows of [[on('sick'), on('day_off')], [on('day_off'), on('sick')]]) {
+            const { first, day } = run(rows)
+            expect(day.away).toBe('sick')
+            expect(first.sickDays).toBe(1)
+        }
+    })
+
+    it('puts unpaid before holiday and an unknown kind last', () => {
+        expect(run([on('holiday'), on('unpaid')]).day.away).toBe('unpaid')
+        expect(run([on('mystery'), on('lent')]).day.away).toBe('lent')
+    })
+
+    it('counts every day a longer stretch covers, whichever row names the overlap', () => {
+        const longer = on('sick', { starts_on: '2026-10-27' })
+        expect(run([on('sick'), longer]).first.sickDays).toBe(2)
+    })
+
+    it('ignores a declined sick and keeps the approved day off', () => {
+        const { first, day } = run([on('sick', { status: 'declined' }), on('day_off')])
+        expect(day).toMatchObject({ away: 'day_off', part: false })
+        expect(first.sickDays).toBe(0)
+    })
+})
+
 // The PDF is read with the service key, which no bucket rule stops, so where it
 // is read from has to be built by the function out of what it has already
 // checked. A path taken from the request walked out of the restaurant's folder
