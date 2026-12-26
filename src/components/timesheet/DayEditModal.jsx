@@ -2,7 +2,7 @@ import { useRef } from 'react'
 import { fullDate, dayLabel, weekStartOf, addDays } from '@/lib/dates'
 import { fmtHours } from '@/lib/roster'
 import { shortClock, maskTime, settleTime } from '@/lib/clock'
-import { statesFor, kindOf, cellColour, spansToDraw, cameFromTill, GUEST_LABEL } from '@/lib/timesheet'
+import { statesFor, kindOf, cellColour, spansToDraw, reasonsOn, GUEST_LABEL } from '@/lib/timesheet'
 import { kindLabel as absenceLabel, takesHours, kindOf as absenceKind } from '@/lib/absences'
 import { cleanNumberInput } from '@/lib/numberInput'
 import useHoursBox from '@/components/ui/useHoursBox'
@@ -37,10 +37,15 @@ export default function DayEditModal({
         onClose()
     }
 
-    // A shift somebody emptied has no boxes here either (see spansToDraw), but
-    // its comment still goes to the accountant, so it keeps a box of its own.
+    // A shift somebody emptied has no boxes here either. See spansToDraw.
     const spans = spansToDraw(cell.entries)
-    const emptied = cell.entries.filter(e => !spans.includes(e))
+    const worked = spans.some(e => e.starts_at)
+
+    // Every row holding the same words, one after the other, so a change
+    // never leaves the old sentence behind on the second one.
+    async function saveReason(rows, text) {
+        for (const entry of rows) await onNote(entry, text)
+    }
 
     return (
         <Modal title={person.full_name} onClose={close} width="max-w-sm">
@@ -98,9 +103,7 @@ export default function DayEditModal({
                         {/* Where the span sits, not which row is in it. The same
                             thing that pulled the cursor out of the grid: the id
                             arriving from the database changed the key and threw
-                            the boxes away mid typing. The note box below keeps a
-                            key of its own on purpose, because it is uncontrolled
-                            and does have to reload once its row exists. */}
+                            the boxes away mid typing. */}
                         {spans.map((entry, i) => (
                             <div key={i} className="mb-4">
                                 <div className="flex gap-2 items-end">
@@ -113,69 +116,42 @@ export default function DayEditModal({
                                         <Box entry={entry} field="ends_at" canEdit={canEdit} onType={onType} onSettle={onSettle} />
                                     </div>
                                 </div>
-
-                                {/* One note per pair of times, not one per day.
-                                    A split shift is two spans and the reason one
-                                    ran long has nothing to do with the other.
-                                    It goes out with the week, because this is
-                                    how he tells the accountant why a figure is
-                                    what it is.
-                                    **Nothing about the roster goes in one.** The
-                                    accountant never sees the roster, so a note
-                                    is only ever his own words: something he
-                                    changed after the till's file went in, or a
-                                    day he typed himself and is the only one who
-                                    knows there is anything to say about.
-
-                                    On a day with no times it is the answer to
-                                    the rostered shift nobody has accounted for.
-                                    It used to appear only once a row existed,
-                                    which meant the one day that most needed a
-                                    reason was the one day with nowhere to put
-                                    it. */}
-                                {(i === 0 || entry.id) && (
-                                    <div className="mt-2">
-                                        <label className={labelClass} htmlFor={`note-${entry.id || 'new'}`}>
-                                            {entry.starts_at
-                                                ? 'Why, for the accountant'
-                                                : 'Why nothing was worked, for the accountant'}
-                                        </label>
-                                        {/* Keyed, so the box reloads from the
-                                            row once a note with no times has
-                                            saved and stopped being a draft. */}
-                                        <AutoTextarea
-                                            key={entry.id || 'new'}
-                                            id={`note-${entry.id || 'new'}`}
-                                            rows={2}
-                                            disabled={!canEdit}
-                                            className={fieldClass}
-                                            placeholder={entry.starts_at
-                                                ? 'Stayed to close, came in early for a delivery...'
-                                                : 'Swapped after the roster went up, did not turn up...'}
-                                            defaultValue={entry.note || ''}
-                                            onBlur={e => onNote(entry, e.target.value)}
-                                        />
-                                    </div>
-                                )}
                             </div>
                         ))}
 
-                        {emptied.map(entry => (
-                            <div key={entry.id} className="mb-4">
-                                <label className={labelClass} htmlFor={`note-${entry.id}`}>
-                                    {cameFromTill(entry)
-                                        ? 'Why a shift was taken out, for the accountant'
-                                        : 'Why, for the accountant'}
+                        {/* One reason for the day, however many shifts it
+                            has (see reasonsOn). It goes out with the week,
+                            because this is how he tells the accountant why a
+                            figure is what it is.
+                            **Nothing about the roster goes in one.** The
+                            accountant never sees the roster, so a note is only
+                            ever his own words: something he changed after the
+                            till's file went in, or a day he typed himself and
+                            is the only one who knows there is anything to say
+                            about.
+
+                            On a day with no times it is the answer to the
+                            rostered shift nobody has accounted for. */}
+                        {reasonsOn(cell.entries).map(({ text, entries: [first, ...copies] }) => (
+                            <div key={first.id || 'new'} className="mb-4">
+                                <label className={labelClass} htmlFor={`note-${first.id || 'new'}`}>
+                                    {worked
+                                        ? 'Why, for the accountant'
+                                        : 'Why nothing was worked, for the accountant'}
                                 </label>
+                                {/* Keyed above, so the box reloads from the
+                                    row once a note with no times has saved and
+                                    stopped being a draft. */}
                                 <AutoTextarea
-                                    key={entry.id}
-                                    id={`note-${entry.id}`}
+                                    id={`note-${first.id || 'new'}`}
                                     rows={2}
                                     disabled={!canEdit}
                                     className={fieldClass}
-                                    placeholder="Clocked out by mistake and back in..."
-                                    defaultValue={entry.note || ''}
-                                    onBlur={e => onNote(entry, e.target.value)}
+                                    placeholder={worked
+                                        ? 'Stayed to close, came in early for a delivery...'
+                                        : 'Swapped after the roster went up, did not turn up...'}
+                                    defaultValue={text}
+                                    onBlur={e => saveReason([first, ...copies], e.target.value)}
                                 />
                             </div>
                         ))}
