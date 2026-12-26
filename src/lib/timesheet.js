@@ -17,12 +17,12 @@
 // So a week is three sources laid over each other: what the roster planned,
 // what the absences say, and what the clock recorded.
 
-import { weekDates, todayISO, addDays, dayLabel } from '@/lib/dates'
+import { weekDates, weekStartOf, todayISO, addDays, dayLabel } from '@/lib/dates'
 import { num, round2 } from '@/lib/format'
 import { spanHours, toSeconds } from '@/lib/clock'
 import { toMinutes, shiftMinutes, fmtHours } from '@/lib/roster'
 import {
-    wholeDayOn, absenceDays, holidayHoursInWeek, isPartDay, awayRank, kindOf as absenceKind,
+    wholeDayOn, holidayHoursFor, isPartDay, awayRank, kindOf as absenceKind,
 } from '@/lib/absences'
 import { bankHolidayOn } from '@/lib/bankHolidays'
 
@@ -239,7 +239,7 @@ function hoursOf(entry) {
 const byStart = (a, b) => String(a.starts_at).localeCompare(String(b.starts_at))
 
 export function dayCell({
-    person, date, entries = [], absences = [], shifts = [], imported = false, asking = true,
+    person, date, entries = [], absences = [], shifts = [], holidayRows = [], imported = false, asking = true,
 }) {
     const mine = entries.filter(e => e.work_date === date)
     // **A whole day, not any time off at all.** Somebody who can work until
@@ -258,23 +258,7 @@ export function dayCell({
     const rostered = shifts.filter(s => s.shift_date === date).sort(byStart)
     const holiday = bankHolidayOn(date)
 
-    // An absence that carries hours is a holiday, and its hours are held apart
-    // from worked hours the way his HOLIDAY HOURS column always has been.
-    //
-    // **The hours are for the whole absence, not for each of its days.** A
-    // holiday from the 25th to the 27th carrying fifteen hours is five a day,
-    // and putting fifteen on all three was worth catching: it tripled a
-    // holiday and the total still looked like a number. The roster has always
-    // split them evenly, and evenly is right for the reason written on
-    // holidayHoursInWeek: what they would have been rostered is a guess, and
-    // the even pieces always add back up to what is on the payslip.
-    const share = absence && absenceKind(absence.kind).hours && absence.hours != null
-        ? Number(absence.hours) / (absenceDays(absence) || 1)
-        : 0
-    const holidayHours = Number.isFinite(share) ? Math.round(share * 100) / 100 : 0
-
     const hours = mine.reduce((total, entry) => total + hoursOf(entry), 0)
-
 
     return {
         date,
@@ -283,7 +267,10 @@ export function dayCell({
         rostered,
         bankHoliday: holiday,
         hours: Math.round(hours * 100) / 100,
-        holidayHours,
+        // What this day's week pays in holiday, or null while nobody has
+        // entered it. **The week's figure, not a share of it for this day**:
+        // the hours are entered a week at a time and no day owns any of them.
+        holidayWeek: holidayHoursFor(holidayRows, person.id, weekStartOf(date)),
         // Somebody worked a day nobody planned. Worth saying on the cell: it is
         // the only way unplanned hours ever become visible.
         //
@@ -358,7 +345,7 @@ export function dayCell({
 // app should be working out, the same call as the one that keeps payroll out
 // of it altogether.
 export function personWeek({
-    person, weekStart, entries = [], absences = [], shifts = [],
+    person, weekStart, entries = [], absences = [], shifts = [], holidayRows = [],
     restaurantRate = 0, imported = false, today = todayISO(),
 }) {
     const mine = entries.filter(e => belongsTo(e, person))
@@ -376,7 +363,7 @@ export function personWeek({
     const asking = today > weekDates(weekStart)[6]
 
     const days = weekDates(weekStart).map(date => dayCell({
-        person, date, entries: mine, absences, shifts: theirs, imported, asking,
+        person, date, entries: mine, absences, shifts: theirs, holidayRows, imported, asking,
     }))
 
     // Bank holiday hours are held apart because that is the whole of what the
@@ -384,11 +371,9 @@ export function personWeek({
     // not work the entitlement out, by his decision, and it does not need to.
     const bankHoliday = days.reduce((t, d) => t + (d.bankHoliday ? d.hours : 0), 0)
     const worked = days.reduce((t, d) => t + d.hours, 0)
-    // Asked of the roster's own function rather than added up from the cells,
-    // so the two screens cannot disagree and the rounding happens once. It also
-    // counts only the days inside this week, which is what makes a holiday
-    // running into next Sunday come out right on both sides.
-    const holiday = holidayHoursInWeek(absences, person.id, days.map(d => d.date))
+    // The week's own figure, whether or not a day is marked away: hours typed
+    // with no days off are still paid.
+    const holiday = holidayHoursFor(holidayRows, person.id, weekStart) ?? 0
 
     const rate = rateFor(person, restaurantRate)
 
@@ -877,9 +862,12 @@ export function awayWords(day) {
 // that disagreed with the mail it was attached to would be worse than no PDF.
 //
 // `half` is where the second week starts, which is always seven.
+// `holidayRows` is holiday_hours for the weeks of those dates.
 export function personPeriod({
-    people = [], entries = [], absences = [], dates = [], half = 7,
+    people = [], entries = [], absences = [], holidayRows = [], dates = [], half = 7,
 }) {
+    // The weeks on the paper: a fortnight adds its two up.
+    const weeks = [...new Set(dates.map(weekStartOf))]
     // Two approved absences can cover one day, and the first row back from the
     // database used to win, so the mail and PDF could say something other than
     // the Timesheet screen. A whole day beats a part day, then sick, unpaid,
@@ -972,7 +960,9 @@ export function personPeriod({
             bankHoliday: weekBank[0] + weekBank[1],
             // Sundays with hours on them, a bank holiday Sunday included.
             sundays: days.filter(d => d.hours > 0 && new Date(`${d.date}T00:00:00Z`).getUTCDay() === 0).length,
-            holiday: holidayHoursInWeek(absences, person.id, dates),
+            // The weekly figures, whether or not a day is marked away that
+            // week: hours typed with no days off are still paid.
+            holiday: round2(weeks.reduce((t, w) => t + (holidayHoursFor(holidayRows, person.id, w) ?? 0), 0)),
             trial: ofKind('trial'),
             training: ofKind('training'),
             sickDays: daysOf('sick', false),
@@ -1017,9 +1007,12 @@ export const SEND_SHAPE = 1
 // **Only ever compare this with this.** In the fourteen day personPeriod a
 // bank holiday in week 2 sits in weekBank[1]; here it is weekBank[0]. Laying
 // one over the other would show red for a figure that never moved.
-export function weekAsSent({ team = [], entries = [], absences = [], periodStart, weekStart }) {
+export function weekAsSent({ team = [], entries = [], absences = [], holidayRows = [], periodStart, weekStart }) {
     const people = peopleFor(team || [], entries || [], periodStart, addDays(periodStart, 13))
-    return personPeriod({ people, entries: entries || [], absences: absences || [], dates: weekDates(weekStart) })
+    return personPeriod({
+        people, entries: entries || [], absences: absences || [], holidayRows: holidayRows || [],
+        dates: weekDates(weekStart),
+    })
 }
 
 // The figures an email shows for each person, in the order a line says them.
@@ -1201,8 +1194,14 @@ export function weekOneOver(period, today) {
 // more length, in their own words.
 export function changeShort(change) {
     const days = change.days.length ? ` (${change.days.map(d => dayLabel(d.date)).join(', ')})` : ''
-    if (change.added) return `${change.name}: added since${days}.`
-    if (change.gone) return `${change.name}: taken off since${days}.`
+    // Holiday hours are said for somebody added or gone: they can be all there
+    // was of them, and there is no day to name.
+    const holiday = side => {
+        const value = change.figures?.find(f => f.field === 'holiday')?.[side]
+        return value ? ` with ${fmtHours(value)} h holiday` : ''
+    }
+    if (change.added) return `${change.name}: added since${holiday('now')}${days}.`
+    if (change.gone) return `${change.name}: taken off since${holiday('was')}${days}.`
     if (!change.figures.length) return `${change.name}: times changed, the hours are the same${days}.`
     const say = ({ field, was, now }) => {
         const words = CHANGE_WORDS[field]

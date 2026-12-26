@@ -81,7 +81,7 @@ export default function SendDialog({
             const start = period.start
             const end = period.end
 
-            const [team, worked, away, planned, marks, sends] = await Promise.all([
+            const [team, worked, away, holidays, planned, marks, sends] = await Promise.all([
                 // Where each stands on permission to work as well, for the
                 // list everybody employed is on (his, 1 November 2026).
                 supabase.from('employees')
@@ -93,6 +93,9 @@ export default function SendDialog({
                 supabase.from('absences')
                     .select('*').eq('restaurant_id', restaurant.id)
                     .lte('starts_on', end).gte('ends_on', start),
+                supabase.from('holiday_hours')
+                    .select('employee_id, week_start, hours').eq('restaurant_id', restaurant.id)
+                    .in('week_start', period.weeks),
                 supabase.from('roster_shifts')
                     .select('*').eq('restaurant_id', restaurant.id)
                     .gte('shift_date', start).lte('shift_date', end),
@@ -110,7 +113,8 @@ export default function SendDialog({
             // The week marks decide which email this is, so a failure there
             // is said and the dialog goes no further: a guess would send
             // week 1 on its own after the pay period had gone.
-            const failed = team.error || worked.error || away.error || planned.error || marks.error
+            const failed = team.error || worked.error || away.error || holidays.error
+                || planned.error || marks.error
             if (failed) { setError(friendlyError(failed)); setLoading(false); return }
 
             const imported = new Set(
@@ -145,7 +149,8 @@ export default function SendDialog({
                 weeks: period.weeks.map(weekStart => ({
                     weekStart,
                     now: weekAsSent({
-                        team: team.data, entries: worked.data, absences: away.data, periodStart: start, weekStart,
+                        team: team.data, entries: worked.data, absences: away.data, holidayRows: holidays.data,
+                        periodStart: start, weekStart,
                     }),
                 })),
                 sends: sends.data || [],
@@ -160,6 +165,7 @@ export default function SendDialog({
                 people: peopleFor(team.data, worked.data, start, end),
                 entries: worked.data || [],
                 absences: away.data || [],
+                holidayRows: holidays.data || [],
                 team: team.data || [],
             })
             setLoading(false)

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, beforeAll, afterAll } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import process from 'node:process'
 import { todayISO, weekStartOf, addDays, shortDate } from '@/lib/dates'
@@ -25,15 +25,22 @@ const rows = {
 const inserted = []
 const updated = []
 const deleted = []
+const upserted = []
 // Set by the tests about what the screen does when the database refuses a
 // write.
-const broken = { update: false, delete: false }
+const broken = { update: false, delete: false, slow: false, hoursRead: false }
 // What the confirm dialog was asked, and what it answers.
 const asked = []
 const answer = { yes: true }
 
 function chain(table) {
-    const result = Promise.resolve({ data: rows[table] || [], error: null })
+    // Read when it is asked for rather than when the question is put together,
+    // so a slow write that lands in between is seen.
+    const result = {
+        then: (...args) => Promise.resolve(table === 'holiday_hours' && broken.hoursRead
+            ? { data: null, error: { message: 'offline' } }
+            : { data: rows[table] || [], error: null }).then(...args),
+    }
     const self = {
         select: () => self,
         eq: () => self,
@@ -79,8 +86,29 @@ function chain(table) {
                 },
             }),
         }),
+        // One row a person a week, written over what that week had.
+        upsert: values => {
+            const same = (a, b) => a.employee_id === b.employee_id && a.week_start === b.week_start
+            const land = () => {
+                rows[table] = [...(rows[table] || []).filter(r => !values.some(v => same(r, v))), ...values]
+                upserted.push(...values)
+                return { error: null }
+            }
+            // A slow write lands after whatever is asked meanwhile.
+            if (!broken.slow) return Promise.resolve(land())
+            return new Promise(resolve => setTimeout(() => resolve(land()), 80))
+        },
         delete: () => ({
             eq: (_, id) => {
+                if (table === 'holiday_hours') {
+                    return {
+                        in: (__, weeks) => {
+                            rows[table] = rows[table].filter(r => !(r.employee_id === id && weeks.includes(r.week_start)))
+                            deleted.push({ table, id, weeks })
+                            return Promise.resolve({ error: null })
+                        },
+                    }
+                }
                 if (broken.delete) return Promise.resolve({ error: { message: 'refused' } })
                 deleted.push({ table, id })
                 rows[table] = (rows[table] || []).filter(r => r.id !== id)
@@ -130,12 +158,16 @@ beforeEach(() => {
     answer.yes = true
     broken.update = false
     broken.delete = false
+    broken.slow = false
+    broken.hoursRead = false
+    upserted.length = 0
     rows.timesheet_entries = []
     rows.absences = []
     rows.roster_shifts = []
     rows.sales_records = []
     rows.timesheet_weeks = []
     rows.timesheet_sends = []
+    rows.holiday_hours = []
 })
 
 describe('typing into a cell with nothing in it', () => {
@@ -904,5 +936,105 @@ describe('a week changed since it was sent', () => {
         render(<TimesheetPage />)
         expect(await screen.findByText(/went out with the pay period on .*, and it has changed since\./)).toBeInTheDocument()
         expect(screen.getByText(/Send the pay period again so the accountant has the right hours/)).toBeInTheDocument()
+    })
+})
+
+describe('holiday hours, a week at a time', () => {
+    const holiday = {
+        id: 'a1', restaurant_id: 'r1', employee_id: 'e1', kind: 'holiday', status: 'approved',
+        starts_on: WEEK, ends_on: WEEK,
+    }
+    const paid = hours => [{ restaurant_id: 'r1', employee_id: 'e1', week_start: WEEK, hours }]
+    const herRow = () => document.querySelector('tbody tr')
+    const figures = () => Array.from(herRow().querySelectorAll('td.text-center')).map(td => td.textContent.trim())
+
+    async function open() {
+        render(<TimesheetPage />)
+        await waitFor(() => expect(boxes().length).toBeGreaterThan(0))
+    }
+
+    it('shows the hours of a week with no day off marked', async () => {
+        rows.holiday_hours = paid(20)
+        await open()
+        await waitFor(() => expect(figures()[0]).toBe('20.00'))
+    })
+
+    it('saves from the day dialog and shows it at once', async () => {
+        rows.absences = [holiday]
+        await open()
+        expect(within(herRow()).getByText('no hours yet')).toBeInTheDocument()
+
+        await userEvent.click(within(herRow()).getByText('Holiday'))
+        await userEvent.type(screen.getByLabelText('Holiday hours this week'), '18')
+        await userEvent.tab()
+
+        await waitFor(() => expect(figures()[0]).toBe('18.00'))
+        expect(screen.queryByText('no hours yet')).not.toBeInTheDocument()
+        await waitFor(() => expect(upserted).toHaveLength(1))
+        expect(upserted).toEqual([{ restaurant_id: 'r1', employee_id: 'e1', week_start: WEEK, hours: 18 }])
+    })
+
+    it('takes the hours with the holiday deleted, and says so first', async () => {
+        rows.absences = [holiday]
+        rows.holiday_hours = paid(20)
+        await open()
+
+        await userEvent.click(screen.getByRole('button', { name: 'Delete this time off' }))
+
+        await waitFor(() => expect(deleted.map(d => d.table)).toEqual(['absences', 'holiday_hours']))
+        expect(asked[0].message).toContain(`20.00 hours in the week of ${shortDate(WEEK)} will be removed too.`)
+        await waitFor(() => expect(figures()[0]).not.toBe('20.00'))
+    })
+
+    it('keeps them while another holiday of theirs is in that week', async () => {
+        const other = { ...holiday, id: 'a2', starts_on: addDays(WEEK, 6), ends_on: addDays(WEEK, 6) }
+        rows.absences = [holiday, other]
+        rows.holiday_hours = paid(20)
+        await open()
+
+        await userEvent.click(screen.getAllByRole('button', { name: 'Delete this time off' })[0])
+
+        await waitFor(() => expect(deleted.map(d => d.table)).toEqual(['absences']))
+        expect(asked[0].message).not.toContain('will be removed')
+    })
+})
+
+describe('holiday hours and deleting the holiday', () => {
+    const holiday = {
+        id: 'a1', restaurant_id: 'r1', employee_id: 'e1', kind: 'holiday', status: 'approved',
+        starts_on: WEEK, ends_on: WEEK,
+    }
+
+    async function open() {
+        render(<TimesheetPage />)
+        await waitFor(() => expect(boxes().length).toBeGreaterThan(0))
+    }
+
+    // Delete pressed straight from the box, while its figure is still on its way.
+    it('leaves no hours behind when deleted straight after typing them', async () => {
+        rows.absences = [holiday]
+        broken.slow = true
+        await open()
+
+        await userEvent.click(within(document.querySelector('tbody tr')).getByText('Holiday'))
+        await userEvent.type(screen.getByLabelText('Holiday hours this week'), '18')
+        await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }))
+
+        await waitFor(() => expect(deleted.map(d => d.table)).toContain('absences'))
+        await new Promise(resolve => setTimeout(resolve, 150))
+        expect(upserted).toHaveLength(1)
+        expect(rows.holiday_hours).toEqual([])
+    })
+
+    it('keeps a holiday whose hours cannot be read', async () => {
+        rows.absences = [holiday]
+        await open()
+        broken.hoursRead = true
+
+        await userEvent.click(screen.getByRole('button', { name: 'Delete this time off' }))
+
+        expect(await screen.findByText(/this holiday has not been deleted/)).toBeInTheDocument()
+        expect(deleted).toHaveLength(0)
+        expect(asked).toHaveLength(0)
     })
 })

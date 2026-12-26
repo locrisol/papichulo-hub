@@ -254,3 +254,32 @@ describe('a period held by a clock in with no clock out', () => {
         expect(send).toHaveAttribute('title', 'The period has a clock in with no clock out')
     })
 })
+
+// Holiday hours are kept a week at a time, apart from the days off.
+describe('the holiday hours of the period', () => {
+    // A read that failed must never pass for a period with no holiday on it.
+    it('goes no further when they cannot be read', async () => {
+        tables.holiday_hours = { data: null, error: { message: 'no such table' } }
+        open({ canSend: true })
+        await waitFor(() => expect(db.calls).toContain('holiday_hours'))
+        expect(await screen.findByRole('alert')).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Download the PDF' })).toBeDisabled()
+    })
+
+    it('says in red when they were typed after week 1 went', async () => {
+        const team = [{ id: 'e1', full_name: 'Ana', sort_order: 0 }]
+        const hours = figure => [{ employee_id: 'e1', week_start: '2026-09-06', hours: figure }]
+        tables.employees = { data: team, error: null }
+        tables.holiday_hours = { data: hours(16), error: null }
+        tables.timesheet_weeks = { data: [{ week_start: '2026-09-06', filed_at: '2026-09-14T09:00:00Z' }], error: null }
+        tables.timesheet_sends = {
+            data: [{
+                week_start: '2026-09-06', scope: 'week', sent_at: '2026-09-14T09:00:00Z', shape: 1, held: false,
+                people: weekAsSent({ team, holidayRows: hours(8), periodStart: PERIOD.start, weekStart: '2026-09-06' }),
+            }],
+            error: null,
+        }
+        open({ canSend: true })
+        expect(await screen.findByText(/Ana: holiday 8\.00 h then, 16\.00 h now/)).toBeInTheDocument()
+    })
+})

@@ -59,6 +59,7 @@ const TABLES = {
     positions: 'Position',
     roster_shifts: 'Shift',
     absences: 'Absence',
+    holiday_hours: 'Holiday hours',
     shift_requests: 'Shift swap',
     day_notes: 'Day note',
     // Weekly and monthly reports share the table (weeks, 13 November 2026).

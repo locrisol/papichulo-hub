@@ -825,15 +825,18 @@ describe('somebody from another restaurant', () => {
         expect(body).toContain("'id', t.id, 'employee_id', t.employee_id, 'person_name', t.person_name, 'work_date', t.work_date,")
     })
 
-    // The newest migration that carries my_badges is what live runs. 016 (the
-    // monthly report) copied it again, from 014's.
+    // The newest migration that carries my_badges is what live runs. 020 (the
+    // holiday hours) copied it again, from 016's.
     it('is the same badge function in the newest migration as in schema.sql', () => {
-        const migration = readFileSync('supabase/migrations/016_monthly_reports.sql', 'utf8')
+        const migration = readFileSync('supabase/migrations/020_holiday_hours_by_week.sql', 'utf8')
         const take = text => {
             const at = text.indexOf('create or replace function public.my_badges(restaurant uuid) returns jsonb')
             return text.slice(at, text.indexOf('end $$;', at))
         }
         expect(take(migration)).toBe(take(schema))
+        // The old holiday column is to be dropped, and a function still
+        // naming it would stop working that day.
+        expect(take(schema)).not.toContain('a.hours')
     })
 })
 
@@ -877,6 +880,47 @@ describe('what each email of the hours said', () => {
         const words = "'When this week''s hours were last mailed out, on their own (week 1) or in the pay period. It moves on every real send. What each email said is in timesheet_sends.'"
         expect(schema).toContain(`COMMENT ON COLUMN "public"."timesheet_weeks"."filed_at" IS ${words};`)
         expect(migration).toContain(`comment on column public.timesheet_weeks.filed_at is ${words};`)
+    })
+})
+
+// Migration 020, 26 December 2026: holiday hours a week, one row a person.
+describe('holiday hours', () => {
+    const migration = readFileSync('supabase/migrations/020_holiday_hours_by_week.sql', 'utf8')
+    const block = (sql, from, to = ';') => {
+        const start = sql.indexOf(from)
+        expect(start, from).toBeGreaterThan(-1)
+        return sql.slice(start, sql.indexOf(to, start))
+    }
+
+    it('keeps one row a person a week, from a Sunday, with what fits in a week', () => {
+        const from = 'create table if not exists public.holiday_hours ('
+        const table = block(schema, from, '\n);')
+        expect(table).toContain('unique (employee_id, week_start)')
+        expect(table).toContain('check (extract(dow from week_start) = 0)')
+        expect(table).toContain('check (hours >= 0 and hours <= 168)')
+        expect(table).toContain('created_by uuid default auth.uid() references public.users(id)')
+        expect(block(migration, from, '\n);')).toBe(table)
+    })
+
+    it('is for managers at their own restaurant, and no policy for staff', () => {
+        const policies = schema.match(/create policy \w+ on public\.holiday_hours[^;]*;/g) || []
+        expect(policies).toHaveLength(1)
+        expect(policies[0]).toContain("(select public.get_my_role()) = any (array['owner', 'store_manager'])")
+        expect(policies[0]).toContain('restaurant_id = (select public.get_my_restaurant_id())')
+        expect(migration).toContain(policies[0])
+        for (const sql of [schema, migration]) {
+            expect(sql).toContain('alter table public.holiday_hours enable row level security;')
+            expect(sql).toContain('revoke all on table public.holiday_hours from anon, authenticated, public;')
+            // The hours mail reads it with the service key.
+            expect(sql).toContain('grant select, insert, update, delete on table public.holiday_hours to service_role;')
+        }
+    })
+
+    // Run a second time it must not write over what has been typed since.
+    it('copies the approved holidays in without writing over a week', () => {
+        const copy = block(migration, 'insert into public.holiday_hours')
+        expect(copy).toContain("a.kind = 'holiday' and a.status = 'approved' and a.hours is not null")
+        expect(copy).toContain('on conflict (employee_id, week_start) do nothing')
     })
 })
 

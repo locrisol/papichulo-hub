@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-    timesheetEmail, personPeriod, holidayHoursInWeek, bankHolidays, bankHolidayOn,
+    timesheetEmail, personPeriod, holidayHoursFor, weekAsSent, bankHolidays, bankHolidayOn,
     clock, hours, dayWords, weekWords, periodWords, addDays, hoursPdfPath,
     AWAY_LOOK, KIND_LOOK, BANK_LOOK, COUNTED_DAYS, awayWords,
     permissionState, permissionWords, permissionList, PERMISSION_STATES, PERMISSION_LOOK, dublinToday,
@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs'
 import { bankHolidays as appBankHolidays } from '@/lib/bankHolidays'
 import { ABSENCE_KINDS } from '@/lib/absences'
 import {
-    KINDS, personPeriod as appPersonPeriod,
+    KINDS, personPeriod as appPersonPeriod, weekAsSent as appWeekAsSent,
     AWAY_LOOK as appAway, KIND_LOOK as appKind, BANK_LOOK as appBank,
     COUNTED_DAYS as appCounted, awayWords as appAwayWords, PERMISSION_LOOK as appPermissionLook,
     GUEST_LOOK as appGuestLook, peopleFor as appPeopleFor, belongsTo as appBelongsTo, guestPerson,
@@ -20,6 +20,7 @@ import {
     permissionState as appPermissionState, permissionWords as appPermissionWords,
     permissionList as appPermissionList, PERMISSION_STATES as appStates,
 } from '@/lib/workRules'
+import { holidayHoursFor as appHolidayHoursFor } from '@/lib/absences'
 
 // The pay period the design was drawn against: Sunday 25 October to Saturday
 // 7 November 2026, which holds the October bank holiday on its first Monday.
@@ -113,11 +114,27 @@ describe('the figures, worked out here rather than trusted', () => {
     it('keeps somebody who was on holiday the whole time and worked none of it', () => {
         const away = [{
             employee_id: 'e2', kind: 'holiday', status: 'approved',
-            starts_on: '2026-10-25', ends_on: '2026-11-07', hours: 70,
+            starts_on: '2026-10-25', ends_on: '2026-11-07',
         }]
-        const mine = personPeriod({ people: [cathal], entries: [], absences: away, dates: DATES })
+        const holidayRows = [
+            { employee_id: 'e2', week_start: '2026-10-25', hours: 35 },
+            { employee_id: 'e2', week_start: '2026-11-01', hours: 35 },
+        ]
+        const mine = personPeriod({ people: [cathal], entries: [], absences: away, holidayRows, dates: DATES })
         expect(mine).toHaveLength(1)
         expect(mine[0].holiday).toBe(70)
+    })
+
+    // Hours typed with no day marked away are still paid, so the person still
+    // goes, with no day on them.
+    it('keeps somebody with hours and no days off, marking none away', () => {
+        const holidayRows = [{ employee_id: 'e2', week_start: '2026-11-01', hours: '20.00' }]
+        const mine = personPeriod({ people: [cathal], entries: [], absences: [], holidayRows, dates: DATES })
+        expect(mine).toMatchObject([{ name: 'Cathal', holiday: 20, days: [] }])
+        expect(appPersonPeriod({ people: [cathal], entries: [], absences: [], holidayRows, dates: DATES })).toEqual(mine)
+        const mail = timesheetEmail({ restaurantName: 'Point Campus', periodStart: PERIOD, people: mine })
+        expect(mail.text).toContain('Cathal')
+        expect(mail.text).toContain('20.00')
     })
 })
 
@@ -336,29 +353,45 @@ describe('the marks match the ones on the screen', () => {
     })
 })
 
+// Entered a week at a time (26 December 2026), rather than one figure spread
+// over the days of the holiday. A fortnight adds its two weeks up.
 describe('what a holiday is worth inside the period', () => {
-    const away = hours => ([{
-        employee_id: 'e1', kind: 'holiday', status: 'approved',
-        starts_on: '2026-11-05', ends_on: '2026-11-11', hours,
-    }])
+    const row = (week_start, hours, employee_id = 'e1') => ({ employee_id, week_start, hours })
+    const rows = [
+        row('2026-10-18', 40), row('2026-10-25', 20), row('2026-11-01', '12.50'), row('2026-11-08', 40),
+        row('2026-10-25', 8, 'e2'), row('2026-11-01', 0, 'e2'),
+    ]
+    const both = args => {
+        const out = personPeriod(args)
+        expect(appPersonPeriod(args)).toEqual(out)
+        return out.map(p => p.holiday)
+    }
 
-    // Seven days at twenty one hours is three a day, and only three of those
-    // days are inside the period. The pieces add back up to the payslip.
-    it('splits the run evenly and counts only the days inside it', () => {
-        expect(holidayHoursInWeek(away(21), 'e1', DATES)).toBe(9)
+    it('adds the two weeks of the period and no other', () => {
+        expect(both({ people: [aoife, cathal], holidayRows: rows, dates: DATES })).toEqual([32.5, 8])
     })
 
-    it('is nothing for somebody else', () => {
-        expect(holidayHoursInWeek(away(21), 'e2', DATES)).toBe(0)
+    it('is that week alone on week 1 or week 2', () => {
+        const args = { team: [aoife], holidayRows: rows, periodStart: PERIOD }
+        for (const [weekStart, figure] of [[PERIOD, 20], [addDays(PERIOD, 7), 12.5]]) {
+            expect(weekAsSent({ ...args, weekStart })[0].holiday).toBe(figure)
+            expect(appWeekAsSent({ ...args, weekStart })[0].holiday).toBe(figure)
+        }
     })
 
-    it('is nothing until somebody says how many hours it came to', () => {
-        expect(holidayHoursInWeek(away(null), 'e1', DATES)).toBe(0)
+    it('ignores the figure an absence used to carry', () => {
+        const away = [{
+            employee_id: 'e1', kind: 'holiday', status: 'approved',
+            starts_on: '2026-11-05', ends_on: '2026-11-05', hours: 8,
+        }]
+        expect(both({ people: [aoife], absences: away, dates: DATES })).toEqual([0])
     })
 
-    it('ignores a holiday nobody has approved', () => {
-        const pending = away(21).map(a => ({ ...a, status: 'requested' }))
-        expect(holidayHoursInWeek(pending, 'e1', DATES)).toBe(0)
+    it('reads one week the same way in the mail and the app', () => {
+        for (const [who, week, figure] of [['e1', '2026-10-25', 20], ['e2', '2026-11-01', 0], ['e2', '2026-11-08', null]]) {
+            expect(holidayHoursFor(rows, who, week)).toBe(figure)
+            expect(appHolidayHoursFor(rows, who, week)).toBe(figure)
+        }
     })
 })
 
@@ -511,6 +544,9 @@ describe('the mail itself', () => {
             'Week 1 is 25 to 31 October and week 2 is 1 to 7 November. Bank holiday and holiday hours are not in Worked.',
         )
         expect(built().html).toContain('Sent from the Papi Chulo Hub.&#32;Hours only, not pay.')
+        const foot = built().html.replace(/&#32;/g, ' ').replace(/\s+/g, ' ')
+        expect(foot).toContain('Holiday hours are entered for each week, Sunday to Saturday.')
+        expect(foot).not.toContain('split evenly')
     })
 
     it('names the week of the bank holiday in its heading', () => {
@@ -909,7 +945,9 @@ describe('the browser and the function agree about a period', () => {
         shift({ employee_id: null, person_name: ' Camila  Valenzuela', work_date: '2026-11-02', kind: 'training', starts_at: '09:00:00', ends_at: '13:00:00', hours: 4, note: 'Learning the new till' }),
     ]
 
-    const args = { people: [aoife, cathal, visitor], entries: [...withKinds, ...visiting], absences: away, dates: DATES }
+    const holidayRows = [{ employee_id: 'e1', week_start: '2026-11-01', hours: '20.00' }]
+
+    const args = { people: [aoife, cathal, visitor], entries: [...withKinds, ...visiting], absences: away, holidayRows, dates: DATES }
 
     it('gives the same answer, field for field', () => {
         expect(appPersonPeriod(args)).toEqual(personPeriod(args))

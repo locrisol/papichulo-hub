@@ -1,7 +1,7 @@
 import { dayName, dayNumber, fullDayLabel } from '@/lib/dates'
 import { fmtMoney } from '@/lib/format'
 import { weekTotals, cellColour, GUEST_LABEL } from '@/lib/timesheet'
-import { kindLabel as absenceLabel } from '@/lib/absences'
+import { kindLabel as absenceLabel, takesHours } from '@/lib/absences'
 
 // The same week on a phone.
 //
@@ -21,8 +21,15 @@ export default function TimesheetPhone({ rows, dates, onOpenDay, onName }) {
                 <span className="text-[0.62rem] font-bold uppercase tracking-wider text-muted">
                     {rows.length} {rows.length === 1 ? 'person' : 'people'}
                 </span>
-                <span className="text-sm font-bold text-gray-900 tabular-nums">
-                    {totals.hours.toFixed(2)} h &middot; {fmtMoney(totals.cost)}
+                <span className="text-right">
+                    <span className="block text-sm font-bold text-gray-900 tabular-nums">
+                        {totals.hours.toFixed(2)} h &middot; {fmtMoney(totals.cost)}
+                    </span>
+                    {totals.holiday > 0 && (
+                        <span className="block text-[0.66rem] font-semibold text-blue-700 tabular-nums">
+                            {totals.holiday.toFixed(2)} h holiday
+                        </span>
+                    )}
                 </span>
             </div>
 
@@ -67,6 +74,17 @@ export default function TimesheetPhone({ rows, dates, onOpenDay, onName }) {
                     <div className="text-right flex-shrink-0">
                         <p className="text-sm font-bold text-gray-900 tabular-nums">{row.worked.toFixed(2)}</p>
                         <p className="text-[0.66rem] text-muted tabular-nums">{fmtMoney(row.cost)}</p>
+                        {/* Beside the worked figure and never inside it. Said
+                            for a week with no day off too, which has nothing
+                            else on the row to show it. */}
+                        {row.holiday > 0 && (
+                            <p className="text-[0.66rem] font-semibold text-blue-700 tabular-nums">
+                                {row.holiday.toFixed(2)} holiday
+                            </p>
+                        )}
+                        {row.days.some(noHoursYet) && (
+                            <p className="text-[0.66rem] font-semibold text-accent-ink">no hours yet</p>
+                        )}
                     </div>
                 </div>
             ))}
@@ -80,6 +98,9 @@ export default function TimesheetPhone({ rows, dates, onOpenDay, onName }) {
     )
 }
 
+// A holiday day whose week nobody has put hours on.
+const noHoursYet = cell => Boolean(cell.absence) && takesHours(cell.absence.kind) && cell.holidayWeek === null
+
 // One day, small enough to fit seven across a phone and still be a thumb sized
 // target. A dot means nothing was worked, which reads as quieter than a nought.
 function DayChip({ cell, onOpen }) {
@@ -90,7 +111,7 @@ function DayChip({ cell, onOpen }) {
         <button
             type="button"
             onClick={onOpen}
-            aria-label={`${fullDayLabel(cell.date)}${cell.absence ? `, ${absenceLabel(cell.absence.kind)}` : ''}${worked ? `, ${cell.hours.toFixed(2)} hours` : ''}`}
+            aria-label={`${fullDayLabel(cell.date)}${cell.absence ? `, ${absenceLabel(cell.absence.kind)}` : ''}${noHoursYet(cell) ? ', no hours yet' : ''}${worked ? `, ${cell.hours.toFixed(2)} hours` : ''}`}
             className={`w-8 h-9 rounded text-[0.58rem] font-bold tabular-nums flex items-center justify-center
                 border transition-colors focus:outline-none focus:ring-2 focus:ring-accent
                 ${cell.unanswered || cell.open ? 'border-accent border-dashed' : 'border-transparent'}

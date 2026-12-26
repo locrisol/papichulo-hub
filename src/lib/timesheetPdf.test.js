@@ -46,7 +46,11 @@ const people = personPeriod({
     absences: [
         { employee_id: 'e1', kind: 'sick', status: 'approved', starts_on: '2026-10-28', ends_on: '2026-10-29' },
         { employee_id: 'e1', kind: 'unpaid', status: 'approved', starts_on: '2026-11-04', ends_on: '2026-11-04' },
-        { employee_id: 'e3', kind: 'holiday', status: 'approved', starts_on: '2026-10-25', ends_on: '2026-11-07', hours: 70 },
+        { employee_id: 'e3', kind: 'holiday', status: 'approved', starts_on: '2026-10-25', ends_on: '2026-11-07' },
+    ],
+    holidayRows: [
+        { employee_id: 'e3', week_start: '2026-10-25', hours: 35 },
+        { employee_id: 'e3', week_start: '2026-11-01', hours: 35 },
     ],
     dates: DATES,
 })
@@ -195,6 +199,23 @@ describe('a person is kept in one piece', () => {
         const doc = await timesheetPdf({ restaurant, periodStart: PERIOD, people: [huge], save: false })
         const all = Array.from({ length: doc.getNumberOfPages() }, (_, i) => drawnOn(doc, i + 1)).join('')
         expect(all).toContain('continued')
+    })
+})
+
+// Holiday hours can be typed for a week with no day marked away (26 December
+// 2026), and they are still paid, so the person is on the paper.
+describe('holiday hours with no days off on the paper', () => {
+    it('lists them in the summary', async () => {
+        const mine = personPeriod({
+            people: [{ id: 'e1', full_name: 'Aoife Byrne' }],
+            holidayRows: [{ employee_id: 'e1', week_start: '2026-11-01', hours: 17.25 }],
+            dates: DATES,
+        })
+        expect(mine).toMatchObject([{ holiday: 17.25, days: [] }])
+        const doc = await timesheetPdf({ restaurant, periodStart: PERIOD, people: mine, save: false })
+        const all = Array.from({ length: doc.getNumberOfPages() }, (_, i) => drawnOn(doc, i + 1)).join('')
+        expect(all).toContain('Aoife Byrne')
+        expect(all).toContain('17.25')
     })
 })
 

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useRestaurant } from '@/context/restaurant'
 import { useAuth } from '@/context/auth'
@@ -22,6 +22,7 @@ import { checkWeek, findingsByEmployee, aboutThisWeek, overlapFindings } from '@
 import { openGaps, cannotAnswer } from '@/lib/timeOff'
 import { emailTheAnswer, emailTheShiftDecision } from '@/lib/rosterMail'
 import { absenceRange } from '@/lib/absences'
+import { saveHolidayHours } from '@/lib/holidayHours'
 import TimeOffDeskModal from '@/components/roster/TimeOffDeskModal'
 import { writesFor, requestsOnShift, shiftIdsOf, windowsFit, LIVE_STATES } from '@/lib/shiftRequests'
 import RosterDay from '@/components/roster/RosterDay'
@@ -75,6 +76,16 @@ export default function RosterPage() {
     const [shifts, setShifts] = useState([])
     const [dayNotes, setDayNotes] = useState([])
     const [absences, setAbsences] = useState([])
+    // What holiday pays, by restaurant and week, so one week's figures can never
+    // be shown or typed over on another. Null is a week that could not be read.
+    const [holidays, setHolidays] = useState({})
+    // The same, up to the moment, for whatever has to read it straight after a
+    // save and cannot wait for the screen to be drawn again.
+    const holidaysNow = useRef({})
+    // The last save of holiday hours, done or on its way, how many there have
+    // been, how many are still going, and how many were refused.
+    const hoursSaving = useRef(Promise.resolve())
+    const hoursWrites = useRef({ made: 0, going: 0, refused: 0 })
     // A request somebody is waiting on, with all of their shifts inside its
     // dates rather than only this week's, because a holiday does not stop on a
     // Saturday any more than a rest does.
@@ -139,6 +150,9 @@ export default function RosterPage() {
     const restaurantId = activeRestaurant?.id
     const dates = weekDates(weekStart)
     const date = dates[dayIndex]
+    const holidayKey = `${restaurantId}|${weekStart}`
+    const holidayRows = holidays[holidayKey] || null
+    const holidaysFailed = holidays[holidayKey] === null
 
     // The asks. Nothing about the roster waits on them, so they are fetched on
     // their own and a failure here leaves the week on screen rather than
@@ -192,6 +206,16 @@ export default function RosterPage() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [restaurantId, weekStart])
 
+    function keepHolidays(change) {
+        holidaysNow.current = change(holidaysNow.current)
+        setHolidays(holidaysNow.current)
+    }
+
+    // What each person's holiday pays in the week on screen.
+    const readHolidayHours = () => supabase.from('holiday_hours').select('employee_id, week_start, hours')
+        .eq('restaurant_id', restaurantId)
+        .eq('week_start', weekStart)
+
     // quiet means fetch again without blanking the screen.
     //
     // Adding a shift used to throw you back to the top of the page, and the
@@ -211,8 +235,12 @@ export default function RosterPage() {
         if (!quiet) setLoading(true)
         setError('')
 
+        // A save still going may land after this reading, and so would one made
+        // while the rest of the week is coming in.
+        let seen = hoursWrites.current.going ? -1 : hoursWrites.current.made
+
         const [
-            empRes, posRes, shiftRes, noteRes, eventRes, nearRes, diaryRes, placeRes, offRes, askRes,
+            empRes, posRes, shiftRes, noteRes, eventRes, nearRes, diaryRes, placeRes, offRes, askRes, paidRes,
         ] = await Promise.all([
             supabase.from('employees').select('*').eq('restaurant_id', restaurantId),
             supabase.from('positions').select('*').eq('restaurant_id', restaurantId).order('sort_order'),
@@ -276,7 +304,17 @@ export default function RosterPage() {
                 .eq('restaurant_id', restaurantId)
                 .eq('status', 'requested')
                 .order('created_at'),
+            readHolidayHours(),
         ])
+
+        // Read again once the saves are in, so older figures are never put back
+        // over newer ones.
+        let paid = paidRes
+        while (seen !== hoursWrites.current.made) {
+            await hoursSaving.current
+            seen = hoursWrites.current.made
+            paid = await readHolidayHours()
+        }
 
         if (empRes.error) { setError(friendlyError(empRes.error)); setLoading(false); return }
         if (shiftRes.error) { setError(friendlyError(shiftRes.error)); setLoading(false); return }
@@ -304,6 +342,12 @@ export default function RosterPage() {
         setRestaurants(placeRes.data || [])
         setAbsences(offRes.data || [])
         setAllWaiting(askRes.data || [])
+        keepHolidays(was => ({
+            ...was, [`${restaurantId}|${weekStart}`]: paid.error ? null : paid.data || [],
+        }))
+        if (paid.error) {
+            setError(`The holiday hours could not be read, so none can be typed or shared. ${friendlyError(paid.error)}`)
+        }
         setLoading(false)
 
         // The weeks behind this one, for the forty eight hour average. It is an
@@ -603,6 +647,57 @@ export default function RosterPage() {
         emailTheShiftDecision(request.id)
         recountBadges()
         loadRequests(shifts)
+    }
+
+    // One person's holiday hours for one week, typed on the week. It marks no
+    // day away, and it leaves the shifts and what has been published alone.
+    // One after another, so a correction typed while the first figure is still
+    // being saved cannot land before it.
+    function saveHoliday(employeeId, week, value) {
+        // Here rather than in the writing, so a save waiting its turn does not
+        // wipe what was said about the one before it.
+        setError('')
+        hoursWrites.current.made += 1
+        hoursWrites.current.going += 1
+        const run = hoursSaving.current.then(() => writeHoliday(employeeId, week, value))
+        hoursSaving.current = run.catch(() => {}).finally(() => { hoursWrites.current.going -= 1 })
+        return run
+    }
+
+    // The week's figures once every save has landed, for sharing it. Null when
+    // one of those waited for was refused, since what was typed is then not
+    // what is kept.
+    async function savedHolidayRows() {
+        const refused = hoursWrites.current.refused
+        await hoursSaving.current
+        if (hoursWrites.current.refused !== refused) return null
+        return holidaysNow.current[holidayKey] || null
+    }
+
+    async function writeHoliday(employeeId, week, value) {
+        const failed = await saveHolidayHours({
+            restaurantId, employeeId, weeks: [{ weekStart: week, hours: value }],
+        })
+        if (failed) {
+            hoursWrites.current.refused += 1
+            // Named, since the week on screen may have moved on by now.
+            const name = employeesById[employeeId]?.full_name || 'Somebody'
+            setError(`${name}'s holiday hours for the week of ${shortDate(week)} were not saved. ${friendlyError(failed)}`)
+            return false
+        }
+
+        const key = `${restaurantId}|${week}`
+        keepHolidays(was => {
+            if (!was[key]) return was
+            const others = was[key].filter(r => r.employee_id !== employeeId)
+            return {
+                ...was,
+                [key]: value === ''
+                    ? others
+                    : [...others, { employee_id: employeeId, week_start: week, hours: Number(value) }],
+            }
+        })
+        return true
     }
 
     async function saveShift(row) {
@@ -1093,7 +1188,9 @@ export default function RosterPage() {
                         week going round, and it stopped nothing. */}
                     <p className={`text-xs ${state === 'published' ? 'text-muted' : 'text-amber-800 font-medium'}`}>
                         {state === 'published'
-                            ? 'This week is published. Send it out.'
+                            ? holidaysFailed
+                                ? 'The holiday hours could not be read, so the week cannot be shared.'
+                                : 'This week is published. Send it out.'
                             : state === 'changed'
                                 ? 'This week has unpublished changes. Publish again to share it.'
                                 : state === 'empty'
@@ -1110,10 +1207,12 @@ export default function RosterPage() {
                         diary={diary}
                         openingHours={activeRestaurant?.opening_hours}
                         absences={absences}
+                        holidayRows={holidayRows}
+                        savedHolidayRows={savedHolidayRows}
                         standingNote={activeRestaurant?.roster_note}
                         restaurantName={activeRestaurant?.name}
                         weekStart={weekStart}
-                        disabled={state !== 'published'}
+                        disabled={state !== 'published' || !holidayRows}
                     />
                 </div>
             )}
@@ -1142,6 +1241,8 @@ export default function RosterPage() {
                     today={today}
                     alerts={alerts}
                     absences={absences}
+                    holidayRows={holidayRows}
+                    onSaveHoliday={saveHoliday}
                     onOpenShift={shift => {
                         setDayIndex(dates.indexOf(shift.shift_date))
                         setEditingShift({ shift })
@@ -1229,6 +1330,7 @@ export default function RosterPage() {
                     restaurantId={restaurantId}
                     userId={user?.id}
                     onClose={() => setTimeOff(null)}
+                    beforeRead={() => hoursSaving.current}
                     onChanged={() => load({ quiet: true })}
                 />
             )}

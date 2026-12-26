@@ -275,6 +275,8 @@ export default function TimesheetDay({
                         </p>
                     ) : mine.map(({ row, cell }, n) => {
                         const off = cell.absence ? absenceKind(cell.absence.kind) : null
+                        // A holiday in a week nobody has put hours on yet.
+                        const noHours = Boolean(off?.hours) && cell.holidayWeek === null
                         // A day somebody wrote a comment on instead of times.
                         // Not the comment on a shift emptied beside one that
                         // stands: that one is about the shift, and drawn here
@@ -396,7 +398,7 @@ export default function TimesheetDay({
                                     {brief && off && (
                                         <span className="md:hidden text-[0.625rem] font-bold uppercase tracking-wider" style={{ color: off.colour }}>
                                             {off.label}
-                                            {cell.holidayHours > 0 && ` · ${fmtHours(cell.holidayHours)}h`}
+                                            {noHours && ' · no hours yet'}
                                         </span>
                                     )}
                                     {brief && said && !off && (
@@ -430,7 +432,7 @@ export default function TimesheetDay({
                                                     style={{ color: off.colour }}
                                                 >
                                                     {off.label}
-                                                    {cell.holidayHours > 0 && ` · ${fmtHours(cell.holidayHours)}h`}
+                                                    {noHours && ' · no hours yet'}
                                                 </span>
                                             </span>
                                         )}
@@ -545,11 +547,7 @@ export default function TimesheetDay({
 
                                 <div className={`px-3 pt-2 ${brief ? 'pb-2' : ''} md:p-2 flex items-baseline md:items-center justify-end md:justify-center md:border-l border-border`}>
                                     <span className={`text-sm font-semibold ${cell.hours ? 'text-gray-900' : 'text-muted'}`}>
-                                        {cell.hours
-                                            ? fmtHours(cell.hours)
-                                            : cell.holidayHours
-                                                ? <span className="text-blue-700">{fmtHours(cell.holidayHours)}</span>
-                                                : '—'}
+                                        {cell.hours ? fmtHours(cell.hours) : '—'}
                                     </span>
                                 </div>
                             </div>
