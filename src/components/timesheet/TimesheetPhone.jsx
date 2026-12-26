@@ -21,8 +21,15 @@ export default function TimesheetPhone({ rows, dates, onOpenDay, onName }) {
                 <span className="text-[0.62rem] font-bold uppercase tracking-wider text-muted">
                     {rows.length} {rows.length === 1 ? 'person' : 'people'}
                 </span>
-                <span className="text-sm font-bold text-gray-900 tabular-nums">
-                    {totals.hours.toFixed(2)} h &middot; {fmtMoney(totals.cost)}
+                <span className="text-right">
+                    <span className="block text-sm font-bold text-gray-900 tabular-nums">
+                        {totals.hours.toFixed(2)} h &middot; {fmtMoney(totals.cost)}
+                    </span>
+                    {totals.holiday > 0 && (
+                        <span className="block text-[0.66rem] font-semibold text-blue-700 tabular-nums">
+                            {totals.holiday.toFixed(2)} h holiday
+                        </span>
+                    )}
                 </span>
             </div>
 
@@ -67,6 +74,14 @@ export default function TimesheetPhone({ rows, dates, onOpenDay, onName }) {
                     <div className="text-right flex-shrink-0">
                         <p className="text-sm font-bold text-gray-900 tabular-nums">{row.worked.toFixed(2)}</p>
                         <p className="text-[0.66rem] text-muted tabular-nums">{fmtMoney(row.cost)}</p>
+                        {/* Beside the worked figure and never inside it. Said
+                            for a week with no day off too, which has nothing
+                            else on the row to show it. */}
+                        {row.holiday > 0 && (
+                            <p className="text-[0.66rem] font-semibold text-blue-700 tabular-nums">
+                                {row.holiday.toFixed(2)} holiday
+                            </p>
+                        )}
                     </div>
                 </div>
             ))}

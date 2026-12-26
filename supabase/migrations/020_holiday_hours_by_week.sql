@@ -19,7 +19,7 @@ create table if not exists public.holiday_hours (
     employee_id uuid not null references public.employees(id) on delete cascade,
     week_start date not null,
     hours numeric(6,2) not null,
-    created_by uuid references public.users(id) on delete set null,
+    created_by uuid default auth.uid() references public.users(id) on delete set null,
     created_at timestamp with time zone default now() not null,
     updated_at timestamp with time zone default now() not null,
     constraint holiday_hours_starts_on_a_sunday check (extract(dow from week_start) = 0),
@@ -46,6 +46,8 @@ create policy holiday_hours_all on public.holiday_hours to authenticated
 
 revoke all on table public.holiday_hours from anon, authenticated, public;
 grant select, insert, update, delete on table public.holiday_hours to authenticated;
+-- The hours mail reads it with the service key.
+grant select, insert, update, delete on table public.holiday_hours to service_role;
 
 create or replace trigger holiday_hours_updated_at before update on public.holiday_hours
     for each row execute function public.update_updated_at();

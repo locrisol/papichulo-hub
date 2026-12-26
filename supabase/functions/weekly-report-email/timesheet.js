@@ -841,8 +841,8 @@ export function timesheetEmail({
     ${permissions ? row(permissionsBlock(permissions, today)) : ''}
 
     ${row(`<div class="ts-foot" style="border-top:1px solid ${BORDER};margin-top:22px;padding:14px 0 20px;font-size:12px;line-height:1.5;color:${MUTED};">
-        Sent from the Papi Chulo Hub.&#32;Hours only, not pay.&#32;Holiday hours are the hours booked, split evenly across
-        the days of the holiday.&#32;Public holiday entitlement is not calculated here.
+        Sent from the Papi Chulo Hub.&#32;Hours only, not pay.&#32;Holiday hours are entered for each
+        week, Sunday to Saturday.&#32;Public holiday entitlement is not calculated here.
     </div>`)}
 
 </table>
@@ -882,9 +882,15 @@ function daysMoved(days) {
 // is called in the line.
 export function changeLine(change, { email = 'the week 1 email' } = {}) {
     const days = change.days.length ? ` ${daysMoved(change.days)}.` : ''
-    const worked = side => change.figures.find(f => f.field === 'worked')?.[side] ?? 0
-    if (change.added) return `${change.name}: not in ${email}. Added since, with ${hours(worked('now'))} h worked.${days}`
-    if (change.gone) return `${change.name}: in ${email} with ${hours(worked('was'))} h worked, not in this one.${days}`
+    // Somebody can be in an email for holiday hours alone, so those are said
+    // beside the worked ones or the line reads as nothing at all.
+    const had = side => {
+        const figure = field => change.figures.find(f => f.field === field)?.[side] ?? 0
+        const holiday = figure('holiday')
+        return `${hours(figure('worked'))} h worked${holiday ? ` and ${hours(holiday)} h holiday` : ''}`
+    }
+    if (change.added) return `${change.name}: not in ${email}. Added since, with ${had('now')}.${days}`
+    if (change.gone) return `${change.name}: in ${email} with ${had('was')}, not in this one.${days}`
     if (!change.figures.length) return `${change.name}:${days} The hours are the same.`
     return `${change.name}: ${change.figures.map(figureWords).join(', and ')}.${days}`
 }

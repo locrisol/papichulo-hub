@@ -5,7 +5,7 @@ import ModalSection from '@/components/ui/ModalSection'
 import { supabase } from '@/lib/supabase'
 import { friendlyError } from '@/lib/errors'
 import { useConfirm } from '@/context/confirm'
-import { fullDate, shortDate, dayLabel } from '@/lib/dates'
+import { fullDate, shortDate, dayLabel, addDays } from '@/lib/dates'
 import { numberField } from '@/lib/numberInput'
 import {
     modalFooter, primaryButton, secondaryButton, badge, rowButton, labelClass, fieldClass, hintClass,
@@ -14,8 +14,10 @@ import ErrorBanner from '@/components/ui/ErrorBanner'
 import Notice from '@/components/ui/Notice'
 import {
     ABSENCE_KINDS, kindOf, kindLabel, takesHours, sortAbsences, absenceRange,
-    absenceDays, absenceProblem, overlappingAbsence,
+    absenceDays, absenceProblem, overlappingAbsence, holidayHoursFor, holidayHoursProblem,
+    weeksOfHoliday, weeksLeftWithoutHoliday, removedHoursWords,
 } from '@/lib/absences'
+import { saveHolidayHours } from '@/lib/holidayHours'
 import { shiftsHit, asCleared, isPartDay, partWords, partBackwards } from '@/lib/timeOff'
 import { aroundTheDay } from '@/lib/timeOptions'
 import { useRestaurant } from '@/context/restaurant'
@@ -36,14 +38,36 @@ import { shortTime } from '@/lib/roster'
 // It can also open already filled in (his, 17 October): on a day picked off the
 // roster, or on one piece of time off tapped there. A day picked off the roster
 // starts as a day off, since that is what tapping a single day is usually for.
-const EMPTY = { kind: 'holiday', startsOn: '', endsOn: '', hours: '', note: '', canFrom: '', canTo: '' }
+const EMPTY = { kind: 'holiday', startsOn: '', endsOn: '', note: '', canFrom: '', canTo: '' }
+
+// Short enough to give a box a week, and to count the days of. A year half
+// typed into a date box reads as 0002, and counting two thousand years of days
+// froze the page.
+function sane(startsOn, endsOn) {
+    return Date.parse(endsOn || startsOn) - Date.parse(startsOn) <= 366 * 86400000
+}
+
+// Everything one person has had off, and what each of their holiday weeks
+// pays. All of it rather than the dates on screen: whether a week is left with
+// no holiday depends on their other ones right to the ends of that week.
+//
+// `rows` is null when the hours could not be read, and then none are shown,
+// written or removed: blanks must never go over figures nobody saw. The same
+// when the time off could not be read.
+async function readTimeOff(employeeId) {
+    const [off, paid] = await Promise.all([
+        supabase.from('absences').select('*').eq('employee_id', employeeId),
+        supabase.from('holiday_hours').select('employee_id, week_start, hours').eq('employee_id', employeeId),
+    ])
+    const failed = off.error || paid.error
+    return { employeeId, absences: off.data || [], error: off.error, failed, rows: failed ? null : paid.data || [] }
+}
 
 function formFrom(absence) {
     return {
         kind: absence.kind,
         startsOn: absence.starts_on,
         endsOn: absence.ends_on || '',
-        hours: absence.hours == null ? '' : String(absence.hours),
         note: absence.note || '',
         canFrom: absence.can_work_from ? String(absence.can_work_from).slice(0, 5) : '',
         canTo: absence.can_work_to ? String(absence.can_work_to).slice(0, 5) : '',
@@ -57,7 +81,12 @@ export default function TimeOffDialog({
     const [employeeId, setEmployeeId] = useState(
         initialAbsence?.employee_id || initialEmployeeId || employees?.[0]?.id || '',
     )
-    const [absences, setAbsences] = useState([])
+    const [loaded, setLoaded] = useState(null)
+    // The week boxes somebody has typed in, by week start. A week not in here
+    // shows what is kept for it.
+    const [typed, setTyped] = useState({})
+    // Weeks still to be cleared after a save whose hours were refused.
+    const [pending, setPending] = useState([])
     const [form, setForm] = useState(() => (initialAbsence
         ? formFrom(initialAbsence)
         : initialDate ? { ...EMPTY, kind: 'day_off', startsOn: initialDate } : EMPTY))
@@ -79,12 +108,11 @@ export default function TimeOffDialog({
     useEffect(() => {
         if (!employeeId) return
         let live = true
-        supabase.from('absences').select('*').eq('employee_id', employeeId)
-            .then(({ data, error: err }) => {
-                if (!live) return
-                if (err) { setError(friendlyError(err)); return }
-                setAbsences(data || [])
-            })
+        readTimeOff(employeeId).then(read => {
+            if (!live) return
+            if (read.error) setError(friendlyError(read.error))
+            setLoaded(read)
+        })
         return () => { live = false }
     }, [employeeId])
 
@@ -105,12 +133,15 @@ export default function TimeOffDialog({
         return () => { live = false }
     }, [employeeId, form.startsOn, form.endsOn, editing])
 
+    // Whoever was picked before is not this one, so their reading is ignored.
+    const current = loaded?.employeeId === employeeId ? loaded : null
+    const absences = loaded?.absences || []
+    const rows = current?.rows || null
     const mine = sortAbsences(absences)
     const person = employees?.find(e => e.id === employeeId)
 
     async function reload() {
-        const { data } = await supabase.from('absences').select('*').eq('employee_id', employeeId)
-        setAbsences(data || [])
+        setLoaded(await readTimeOff(employeeId))
         onChanged?.()
     }
 
@@ -129,7 +160,89 @@ export default function TimeOffDialog({
     const hoursProblem = partBackwards(form.canFrom, form.canTo, within?.from)
         ? 'The end is before the start.'
         : null
-    const problem = absenceProblem({ ...form, employeeId }) || hoursProblem
+    const dateProblem = absenceProblem({ ...form, employeeId })
+
+    // Hours only pay once the holiday is approved, and a row of them pays
+    // whatever the holiday's status, so none are offered before then.
+    const approved = !editing?.status || editing.status === 'approved'
+    const payable = takesHours(form.kind) && approved
+    const tooLong = !dateProblem && !sane(form.startsOn, form.endsOn)
+    const weeks = payable && rows && !dateProblem && !tooLong
+        ? weeksOfHoliday(form.startsOn, form.endsOn)
+        : []
+
+    const kept = weekStart => holidayHoursFor(rows, employeeId, weekStart)
+    // The weeks the holiday being edited already had. A change of dates adds
+    // others, and only those are filled in from the rest.
+    const had = new Set(editing && takesHours(editing.kind) && sane(editing.starts_on, editing.ends_on)
+        ? weeksOfHoliday(editing.starts_on, editing.ends_on).map(w => w.weekStart)
+        : [])
+    const known = weekStart => typed[weekStart] ?? (kept(weekStart) === null ? null : String(kept(weekStart)))
+    const others = weeks
+        .filter(w => known(w.weekStart) !== null || had.has(w.weekStart))
+        .map(w => known(w.weekStart) ?? '')
+    const shared = others.length && others.every(v => v === others[0]) ? others[0] : ''
+    const hoursIn = weekStart => known(weekStart) ?? (had.has(weekStart) ? '' : shared)
+    const values = weeks.map(w => hoursIn(w.weekStart))
+    const same = values.every(v => v === values[0])
+    const each = same ? values[0] ?? '' : ''
+
+    const problem = dateProblem || hoursProblem || values.map(holidayHoursProblem).find(Boolean) || null
+    // Saving before the hours are read would leave them out, and skip the
+    // question about the ones a change takes away.
+    const waiting = !current && (takesHours(form.kind) || takesHours(editing?.kind || 'day_off'))
+
+    // Every box is set down as it reads now, so typing in one week's box never
+    // moves another week's figure.
+    const onScreen = () => Object.fromEntries(weeks.map(w => [w.weekStart, hoursIn(w.weekStart)]))
+    const typeWeek = (weekStart, value) => setTyped(was => ({ ...was, ...onScreen(), [weekStart]: value }))
+    const typeEach = value => setTyped(was => ({
+        ...was, ...Object.fromEntries(weeks.map(w => [w.weekStart, value])),
+    }))
+
+    // Only the weeks whose figure is not the one that was read, so opening a
+    // holiday to change its note writes no hours at all.
+    function changedWeeks() {
+        return weeks
+            .map(w => ({ weekStart: w.weekStart, hours: hoursIn(w.weekStart) }))
+            .filter(w => (w.hours === ''
+                ? kept(w.weekStart) !== null
+                : kept(w.weekStart) === null || Number(w.hours) !== kept(w.weekStart)))
+    }
+
+    // The weeks with hours that this save would leave with no approved holiday.
+    function weeksToClear() {
+        if (!rows) return []
+        const dropped = editing
+            ? weeksLeftWithoutHoliday(absences, editing, { ...editing, ...toRow() })
+            : []
+        const inBoxes = new Set(weeks.map(w => w.weekStart))
+        return [...new Set([...dropped, ...pending])]
+            .filter(w => !inBoxes.has(w) && kept(w) !== null)
+    }
+
+    // The figures under a holiday in the list, as the weeks have them.
+    function holidayWords(absence) {
+        if (!rows || !takesHours(absence.kind) || absence.status !== 'approved') return null
+        if (!sane(absence.starts_on, absence.ends_on)) return null
+        const figures = weeksOfHoliday(absence.starts_on, absence.ends_on)
+            .map(w => ({ weekStart: w.weekStart, hours: holidayHoursFor(rows, absence.employee_id, w.weekStart) }))
+        if (figures.every(f => f.hours === null)) return 'No hours yet'
+        if (figures.every(f => f.hours === figures[0].hours)) {
+            return `${figures[0].hours.toFixed(2)} hours${figures.length > 1 ? ' each week' : ''}`
+        }
+        return figures
+            .map(f => `week of ${shortDate(f.weekStart)}: ${f.hours === null ? 'no hours yet' : f.hours.toFixed(2)}`)
+            .join(', ')
+            .replace(/^w/, 'W')
+    }
+
+    const weekWords = weekStart => `${dayLabel(weekStart)} to ${dayLabel(addDays(weekStart, 6))}`
+
+    function startAgain() {
+        setTyped({})
+        setPending([])
+    }
 
     // Only worth saying while it is being typed. Two overlapping is usually
     // somebody going sick in the middle of a holiday, which is two true things,
@@ -144,6 +257,7 @@ export default function TimeOffDialog({
     function openNew() {
         setEditing(null)
         setForm(EMPTY)
+        startAgain()
     }
 
     // Pressing Edit down in the list fills the form, and the form is at the top
@@ -159,6 +273,7 @@ export default function TimeOffDialog({
         setEmployeeId(absence.employee_id)
         formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
         setForm(formFrom(absence))
+        startAgain()
     }
 
     // Part of a day only makes sense on one date, so the fields for it only
@@ -174,7 +289,6 @@ export default function TimeOffDialog({
             // gap, so every question about a stretch is asked the same way
             // whatever its length.
             ends_on: form.endsOn || form.startsOn,
-            hours: takesHours(form.kind) && form.hours !== '' ? Number(form.hours) : null,
             note: form.note.trim() || null,
             // The hours they can still work, which is what makes this part of a
             // day rather than the whole of it. Stored that way round because it
@@ -200,7 +314,20 @@ export default function TimeOffDialog({
 
     async function save(e, freeing = false) {
         e.preventDefault()
-        if (problem) return
+        if (problem || waiting) return
+
+        const changed = changedWeeks()
+        const cleared = weeksToClear()
+        if (cleared.length > 0) {
+            const ok = await confirm({
+                title: 'Remove these holiday hours?',
+                message: removedHoursWords(rows, employeeId, cleared),
+                confirmLabel: 'Save and remove',
+                tone: 'danger',
+            })
+            if (!ok) return
+        }
+
         setSaving(true)
         setError('')
 
@@ -224,36 +351,58 @@ export default function TimeOffDialog({
 
         if (err) { setSaving(false); setError(friendlyError(err)); return }
 
+        const failures = []
+
+        const writes = [...changed, ...cleared.map(weekStart => ({ weekStart, hours: '' }))]
+        const hoursErr = writes.length > 0
+            ? await saveHolidayHours({ restaurantId, employeeId, weeks: writes })
+            : null
+        if (hoursErr) failures.push(`Saved, but the holiday hours were not. Press Save again. ${friendlyError(hoursErr)}`)
+
         // If this fails the time off is still right and the shifts are still
         // there, and the roster warns about a shift on a day somebody is away,
         // so nothing is lost or hidden.
-        //
-        // The form then holds the row it just wrote, as if Edit had been
-        // pressed on it. Left as a new one, with the button to free the day
-        // still on it, pressing again after the error wrote the same time off
-        // a second time, and a holiday's hours counted twice. Only ever a new
-        // row here: nothing is cleared while editing.
         if (clearing.length > 0) {
             const { error: delErr } = await supabase.from('roster_shifts')
                 .delete().in('id', clearing.map(x => x.id))
             if (delErr) {
-                setSaving(false)
-                setEditing(saved)
-                setError(`Saved, but the shifts are still on the roster. Remove them there. ${friendlyError(delErr)}`)
-                reload()
-                return
+                failures.push(`Saved, but the shifts are still on the roster. Remove them there. ${friendlyError(delErr)}`)
             }
         }
 
         setSaving(false)
+
+        // The form then holds the row it just wrote, as if Edit had been
+        // pressed on it. Left as a new one, with the button to free the day
+        // still on it, pressing again after the error wrote the same time off
+        // a second time.
+        if (failures.length > 0) {
+            setEditing(saved || { ...editing, ...toRow() })
+            // Once the row holds the new dates, the weeks it dropped can no
+            // longer be worked out from it, so they are remembered.
+            if (hoursErr) setPending(cleared)
+            setError(failures.join(' '))
+            reload()
+            return
+        }
+
         openNew()
         reload()
     }
 
     async function remove(absence) {
+        const gone = rows
+            ? weeksLeftWithoutHoliday(absences, absence)
+                .filter(w => holidayHoursFor(rows, absence.employee_id, w) !== null)
+            : []
+        const hoursWords = !rows && takesHours(absence.kind)
+            ? 'The holiday hours could not be read, so any stay as they are.'
+            : removedHoursWords(rows, absence.employee_id, gone)
+
         const ok = await confirm({
             title: 'Delete this time off?',
-            message: `${kindLabel(absence.kind)}, ${absenceRange(absence, fullDate)}. Only delete time off that was entered by mistake. Time off that has already happened should stay on record.`,
+            message: `${kindLabel(absence.kind)}, ${absenceRange(absence, fullDate)}. Only delete time off that was entered by mistake. Time off that has already happened should stay on record.`
+                + (hoursWords ? ` ${hoursWords}` : ''),
             confirmLabel: 'Delete',
             tone: 'danger',
         })
@@ -262,6 +411,18 @@ export default function TimeOffDialog({
         const { error: err } = await supabase.from('absences').delete().eq('id', absence.id)
         if (err) { setError(friendlyError(err)); return }
         if (editing?.id === absence.id) openNew()
+
+        if (gone.length > 0) {
+            const hoursErr = await saveHolidayHours({
+                restaurantId,
+                employeeId: absence.employee_id,
+                weeks: gone.map(weekStart => ({ weekStart, hours: '' })),
+            })
+            if (hoursErr) {
+                setError('The time off is deleted, but its holiday hours are still saved. '
+                    + `Remove them in the roster's Holiday column. ${friendlyError(hoursErr)}`)
+            }
+        }
         reload()
     }
 
@@ -270,7 +431,7 @@ export default function TimeOffDialog({
             <ModalSection title="Who">
                 <select
                     value={employeeId}
-                    onChange={e => { setEmployeeId(e.target.value); setEditing(null) }}
+                    onChange={e => { setEmployeeId(e.target.value); setEditing(null); startAgain() }}
                     className={fieldClass}
                 >
                     {(employees || []).map(e => (
@@ -323,27 +484,6 @@ export default function TimeOffDialog({
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        {/* Hours only on a holiday, and typed rather than
-                            worked out. They come off the payslip, because a
-                            rostered week and a paid week are different numbers
-                            and will stay different until the till can say what
-                            somebody actually worked. */}
-                        {takesHours(form.kind) && (
-                            <div>
-                                <label className={labelClass}>Hours</label>
-                                <input
-                                    {...numberField({
-                                        value: form.hours,
-                                        onChange: v => change('hours', v),
-                                    })}
-                                    className={`${fieldClass} text-right`}
-                                    placeholder="0.00"
-                                />
-                                <p className={hintClass}>
-                                    Copy this from the payslip. The Hub does not track holiday allowance.
-                                </p>
-                            </div>
-                        )}
                         {/* Part of a day rather than the whole of it.
                             "Leaving at three on Tuesday" and "starting at one"
                             had nowhere to go before this: a whole day off says
@@ -386,7 +526,93 @@ export default function TimeOffDialog({
                             </div>
                         )}
 
-                        <div className={takesHours(form.kind) ? 'sm:col-span-2' : 'sm:col-span-3'}>
+                        {/* Hours only on a holiday, a box for each Sunday to
+                            Saturday week it touches, and typed rather than
+                            worked out. They come off the payslip, because a
+                            rostered week and a paid week are different numbers
+                            and will stay different until the till can say what
+                            somebody actually worked. */}
+                        {takesHours(form.kind) && (
+                            <div className="sm:col-span-3">
+                                {!approved ? (
+                                    <p className={hintClass}>Hours can be typed once the holiday is approved.</p>
+                                ) : current?.failed ? (
+                                    <ErrorBanner>
+                                        The holiday hours could not be read, so none are shown or changed.
+                                        Close this and open it again to try once more.
+                                    </ErrorBanner>
+                                ) : !current ? (
+                                    <p className={hintClass}>Reading the hours...</p>
+                                ) : weeks.length === 0 ? (
+                                    <p className={hintClass}>
+                                        {tooLong
+                                            ? 'Hours can be typed for up to a year at a time.'
+                                            : 'Put the days in to type the hours, a box for each week.'}
+                                    </p>
+                                ) : weeks.length === 1 ? (
+                                    <>
+                                        <label className={labelClass} htmlFor="hours-week">
+                                            Hours, {weekWords(weeks[0].weekStart)}
+                                        </label>
+                                        <div className="sm:w-40">
+                                            <input
+                                                id="hours-week"
+                                                {...numberField({
+                                                    value: values[0],
+                                                    onChange: v => typeWeek(weeks[0].weekStart, v),
+                                                    decimals: 2,
+                                                })}
+                                                className={`${fieldClass} text-right`}
+                                                placeholder="0.00"
+                                            />
+                                        </div>
+                                    </>
+                                ) : (
+                                    <>
+                                        <label className={labelClass} htmlFor="hours-each">Hours each week</label>
+                                        <div className="sm:w-40">
+                                            <input
+                                                id="hours-each"
+                                                {...numberField({ value: each, onChange: typeEach, decimals: 2 })}
+                                                className={`${fieldClass} text-right`}
+                                                placeholder={same ? '0.00' : 'Varies'}
+                                            />
+                                        </div>
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 mt-3">
+                                            {weeks.map((w, i) => (
+                                                <div key={w.weekStart} className="flex items-center justify-between gap-3">
+                                                    <label className="min-w-0" htmlFor={`hours-${w.weekStart}`}>
+                                                        <span className="block text-sm text-gray-900">{weekWords(w.weekStart)}</span>
+                                                        <span className="block text-xs text-muted">
+                                                            {w.days} {w.days === 1 ? 'day' : 'days'} off
+                                                        </span>
+                                                    </label>
+                                                    <div className="w-24 flex-shrink-0">
+                                                        <input
+                                                            id={`hours-${w.weekStart}`}
+                                                            {...numberField({
+                                                                value: values[i],
+                                                                onChange: v => typeWeek(w.weekStart, v),
+                                                                decimals: 2,
+                                                            })}
+                                                            className={`${fieldClass} text-right`}
+                                                            placeholder="0.00"
+                                                        />
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </>
+                                )}
+                                {weeks.length > 0 && (
+                                    <p className={hintClass}>
+                                        Copy this from the payslip. The Hub does not track holiday allowance.
+                                    </p>
+                                )}
+                            </div>
+                        )}
+
+                        <div className="sm:col-span-3">
                             <label className={labelClass}>Note</label>
                             <input
                                 type="text"
@@ -434,7 +660,7 @@ export default function TimeOffDialog({
                     <div className="flex flex-wrap gap-2 mt-4">
                         <button
                             type="submit"
-                            disabled={saving || !!problem}
+                            disabled={saving || !!problem || waiting}
                             className={primaryButton('lg')}
                         >
                             {saving ? 'Saving...' : editing ? 'Save' : clashing.length > 0 ? 'Add and keep shifts' : 'Add time off'}
@@ -443,7 +669,7 @@ export default function TimeOffDialog({
                             <button
                                 type="button"
                                 onClick={e => save(e, true)}
-                                disabled={saving || !!problem}
+                                disabled={saving || !!problem || waiting}
                                 className={primaryButton('lg', 'good')}
                             >
                                 Add and remove {clashing.length === 1 ? '1 shift' : `${clashing.length} shifts`}
@@ -467,6 +693,7 @@ export default function TimeOffDialog({
                         {mine.map(absence => {
                             const kind = kindOf(absence.kind)
                             const days = absenceDays(absence)
+                            const paid = holidayWords(absence)
                             return (
                                 <div key={absence.id} className="py-2.5 flex flex-wrap items-center gap-3">
                                     <span
@@ -486,17 +713,17 @@ export default function TimeOffDialog({
                                                     {' '}· {partWords(absence)}
                                                 </span>
                                             )}
-                                            {absence.hours != null && (
-                                                <span className="font-normal text-muted">
-                                                    {' '}· {Number(absence.hours).toFixed(2)} hours
-                                                </span>
-                                            )}
                                         </span>
                                         <span className="block text-xs text-muted">
                                             {absenceRange(absence, fullDate)}
                                             {' · '}{days} {days === 1 ? 'day' : 'days'}
                                             {absence.note ? ` · ${absence.note}` : ''}
                                         </span>
+                                        {paid && (
+                                            <span className={`block text-xs font-semibold ${paid === 'No hours yet' ? 'text-accent-ink' : 'text-gray-700'}`}>
+                                                {paid}
+                                            </span>
+                                        )}
                                     </span>
                                     {absence.status !== 'approved' && (
                                         <span className={`${badge} bg-amber-50 text-amber-700 capitalize`}>

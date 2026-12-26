@@ -3,6 +3,7 @@ import {
     ABSENCE_KINDS, kindLabel, takesHours, coversDate, absencesOn, absenceOn, absenceDays,
     absenceRange, overlappingAbsence, absenceProblem, sortAbsences, nextAbsence, holidayHoursInWeek,
     wholeDayOn, holidayHoursFor, weeksOfHoliday, weeksLeftWithoutHoliday,
+    holidayHoursProblem, removedHoursWords,
 } from '@/lib/absences'
 
 const away = (extra = {}) => ({
@@ -169,8 +170,17 @@ describe('absenceProblem', () => {
         expect(absenceProblem({ ...form, endsOn: '' })).toBe('')
     })
 
-    it('catches hours that are not a number', () => {
-        expect(absenceProblem({ ...form, hours: 'four' })).toContain('number')
+})
+
+describe('a week of hours as typed', () => {
+    it('takes nothing, 0 and a whole week', () => {
+        for (const value of ['', null, '0', '37.5', '168']) expect(holidayHoursProblem(value)).toBe('')
+    })
+
+    it('refuses what is not a number, or will not fit in a week', () => {
+        expect(holidayHoursProblem('.')).toContain('number')
+        expect(holidayHoursProblem('169')).toContain('168')
+        expect(holidayHoursProblem(-1)).toContain('168')
     })
 })
 
@@ -369,5 +379,24 @@ describe('the weeks left with no holiday', () => {
     it('is nothing for one that was not an approved holiday', () => {
         expect(weeksLeftWithoutHoliday([], away({ status: 'requested' }))).toEqual([])
         expect(weeksLeftWithoutHoliday([], away({ kind: 'sick' }))).toEqual([])
+    })
+})
+
+describe('what is said before hours are taken away', () => {
+    const rows = [
+        { employee_id: 'e1', week_start: '2026-12-27', hours: 20 },
+        { employee_id: 'e1', week_start: '2027-01-03', hours: 0 },
+    ]
+
+    it('names each week that has hours, and what it holds', () => {
+        expect(removedHoursWords(rows, 'e1', ['2026-12-27']))
+            .toBe('20.00 hours in the week of 27 Dec will be removed too.')
+        expect(removedHoursWords(rows, 'e1', ['2026-12-20', '2026-12-27', '2027-01-03']))
+            .toBe('20.00 hours in the week of 27 Dec and 0.00 hours in the week of 3 Jan will be removed too.')
+    })
+
+    it('is nothing when none of them has any', () => {
+        expect(removedHoursWords(rows, 'e1', ['2026-12-20'])).toBe('')
+        expect(removedHoursWords(rows, 'e2', ['2026-12-27'])).toBe('')
     })
 })

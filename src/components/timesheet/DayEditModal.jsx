@@ -1,13 +1,16 @@
-import { fullDate } from '@/lib/dates'
+import { useState } from 'react'
+import { fullDate, dayLabel, weekStartOf, addDays } from '@/lib/dates'
 import { fmtHours } from '@/lib/roster'
 import { shortClock, maskTime, settleTime } from '@/lib/clock'
 import { statesFor, kindOf, cellColour, spansToDraw, cameFromTill, GUEST_LABEL } from '@/lib/timesheet'
-import { kindLabel as absenceLabel, takesHours, kindOf as absenceKind } from '@/lib/absences'
+import { kindLabel as absenceLabel, takesHours, kindOf as absenceKind, holidayHoursProblem } from '@/lib/absences'
 import { numberField } from '@/lib/numberInput'
 import { BANK_HOLIDAY_INK } from '@/lib/bankHolidays'
 import Modal from '@/components/ui/Modal'
 import AutoTextarea from '@/components/ui/AutoTextarea'
-import { modalFooter, secondaryButton, labelClass, fieldClass, askField, hintClass, rowButton } from '@/lib/controlStyles'
+import {
+    modalFooter, secondaryButton, labelClass, fieldClass, askField, hintClass, fieldError, rowButton,
+} from '@/lib/controlStyles'
 
 // One person, one day, on a phone.
 //
@@ -66,27 +69,15 @@ export default function DayEditModal({
                         </div>
 
                         {takesHours(cell.absence.kind) && (
-                            <div>
-                                <label className={labelClass} htmlFor="holiday-hours">
-                                    Hours for the whole holiday
-                                </label>
-                                <input
-                                    id="holiday-hours"
-                                    {...numberField({
-                                        value: cell.absence.hours == null ? '' : String(cell.absence.hours),
-                                        onChange: onHours,
-                                        decimals: 2,
-                                    })}
-                                    disabled={!canEdit}
-                                    placeholder="Not entered yet"
-                                    className={cell.absence.hours == null ? askField : fieldClass}
-                                />
-                                {cell.absence.starts_on !== cell.absence.ends_on && cell.absence.hours != null && (
-                                    <p className={hintClass}>
-                                        {fmtHours(cell.holidayHours)} of that falls on this day.
-                                    </p>
-                                )}
-                            </div>
+                            // Keyed so it takes the saved figure again once
+                            // that changes, and never holds another week's.
+                            <HolidayWeek
+                                key={`${person.id}|${cell.date}|${cell.holidayWeek}`}
+                                date={cell.date}
+                                hours={cell.holidayWeek}
+                                canEdit={canEdit}
+                                onSave={onHours}
+                            />
                         )}
                     </div>
                 ) : (
@@ -215,6 +206,43 @@ export default function DayEditModal({
                 <button type="button" onClick={onClose} className={secondaryButton}>Done</button>
             </div>
         </Modal>
+    )
+}
+
+// What this day's week pays in holiday. The week's figure and only that
+// week's, saved when the box is left like a time and a comment are.
+function HolidayWeek({ date, hours, canEdit, onSave }) {
+    const saved = hours === null ? '' : String(hours)
+    const [typed, setTyped] = useState(saved)
+    const problem = holidayHoursProblem(typed)
+    const weekStart = weekStartOf(date)
+
+    async function leave() {
+        const same = typed === '' ? saved === '' : saved !== '' && Number(typed) === hours
+        if (problem || same) return
+        // Refused: the box goes back to what is kept.
+        if ((await onSave(typed)) === false) setTyped(saved)
+    }
+
+    return (
+        <div>
+            <label className={labelClass} htmlFor="holiday-hours">
+                Holiday hours this week
+            </label>
+            <input
+                id="holiday-hours"
+                {...numberField({ value: typed, onChange: setTyped, decimals: 2 })}
+                onBlur={leave}
+                disabled={!canEdit}
+                placeholder="Not entered yet"
+                className={typed === '' ? askField : fieldClass}
+            />
+            {problem && <p className={fieldError}>{problem}</p>}
+            <p className={hintClass}>
+                {dayLabel(weekStart)} to {dayLabel(addDays(weekStart, 6))}, the whole week.
+                Copy it from the payslip.
+            </p>
+        </div>
     )
 }
 

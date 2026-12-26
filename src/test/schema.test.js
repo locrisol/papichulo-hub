@@ -895,6 +895,7 @@ describe('holiday hours', () => {
         expect(table).toContain('unique (employee_id, week_start)')
         expect(table).toContain('check (extract(dow from week_start) = 0)')
         expect(table).toContain('check (hours >= 0 and hours <= 168)')
+        expect(table).toContain('created_by uuid default auth.uid() references public.users(id)')
         expect(block(migration, from, '\n);')).toBe(table)
     })
 
@@ -907,6 +908,8 @@ describe('holiday hours', () => {
         for (const sql of [schema, migration]) {
             expect(sql).toContain('alter table public.holiday_hours enable row level security;')
             expect(sql).toContain('revoke all on table public.holiday_hours from anon, authenticated, public;')
+            // The hours mail reads it with the service key.
+            expect(sql).toContain('grant select, insert, update, delete on table public.holiday_hours to service_role;')
         }
     })
 

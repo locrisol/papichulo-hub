@@ -16,7 +16,7 @@ const { saveHolidayHours } = await import('./holidayHours')
 
 beforeEach(() => { asked = []; answers = [] })
 
-const who = { restaurantId: 'r1', employeeId: 'e1', userId: 'u1' }
+const who = { restaurantId: 'r1', employeeId: 'e1' }
 
 describe('saving holiday hours', () => {
     it('writes one row a week, over whatever that week had', async () => {
@@ -28,8 +28,8 @@ describe('saving holiday hours', () => {
         expect(asked).toHaveLength(1)
         expect(asked[0].table).toBe('holiday_hours')
         expect(asked[0].q.upsert).toHaveBeenCalledWith([
-            { restaurant_id: 'r1', employee_id: 'e1', week_start: '2026-12-20', hours: 20, created_by: 'u1' },
-            { restaurant_id: 'r1', employee_id: 'e1', week_start: '2026-12-27', hours: 7.5, created_by: 'u1' },
+            { restaurant_id: 'r1', employee_id: 'e1', week_start: '2026-12-20', hours: 20 },
+            { restaurant_id: 'r1', employee_id: 'e1', week_start: '2026-12-27', hours: 7.5 },
         ], { onConflict: 'employee_id,week_start' })
     })
 

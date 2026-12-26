@@ -290,6 +290,14 @@ describe('the words on screen', () => {
             .toMatch(/^Niamh: added since \(Tue 3 Nov\)\.$/)
     })
 
+    it('says the holiday hours of somebody added or taken off', () => {
+        const holiday = (was, now) => [{ field: 'holiday', was, now }]
+        expect(changeShort({ name: 'Niamh', added: true, figures: holiday(0, 20), days: [] }))
+            .toBe('Niamh: added since with 20.00 h holiday.')
+        expect(changeShort({ name: 'Niamh', gone: true, figures: holiday(20, 0), days: [] }))
+            .toBe('Niamh: taken off since with 20.00 h holiday.')
+    })
+
     it('names who changed for the Timesheet', () => {
         expect(changeNames([
             { name: 'Camila', days: [{ date: '2026-11-05' }] },
@@ -475,6 +483,10 @@ describe('a line for each kind of change', () => {
             .toBe('Niamh Walsh: in the week 1 email with 6.00 h worked, not in this one. Tuesday 3 November taken away.')
         expect(changeLine({ name: 'Camila', figures: [], days: [{ date: '2026-11-05', was: {}, now: {} }] }))
             .toBe('Camila: Thursday 5 November changed. The hours are the same.')
+        expect(changeLine({ name: 'Niamh Walsh', added: true, figures: [{ field: 'holiday', was: 0, now: 20 }], days: [] }))
+            .toBe('Niamh Walsh: not in the week 1 email. Added since, with 0.00 h worked and 20.00 h holiday.')
+        expect(changeLine({ name: 'Niamh Walsh', gone: true, figures: [{ field: 'worked', was: 6, now: 0 }, { field: 'holiday', was: 20, now: 0 }], days: [] }))
+            .toBe('Niamh Walsh: in the week 1 email with 6.00 h worked and 20.00 h holiday, not in this one.')
         expect(changeLine({ name: 'Aoife', figures: [{ field: 'sundays', was: 1, now: 2 }], days: [] }))
             .toBe('Aoife: 1 Sunday when sent, 2 Sundays now.')
     })

@@ -138,20 +138,10 @@ describe('one day', () => {
     it('reads a holiday out of the absences rather than the entries', () => {
         const cell = dayCell({
             ...args,
-            absences: [{ employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: MON, ends_on: MON, hours: 8 }],
+            absences: [{ employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: MON, ends_on: MON }],
         })
-        expect(cell.holidayHours).toBe(8)
         expect(cell.absence.kind).toBe('holiday')
-    })
-
-    // Off sick carries no hours, by the roster's own list. It is a state, not
-    // a payment.
-    it('takes no hours from a sick day', () => {
-        const cell = dayCell({
-            ...args,
-            absences: [{ employee_id: 'e1', kind: 'sick', status: 'approved', starts_on: MON, ends_on: MON }],
-        })
-        expect(cell.holidayHours).toBe(0)
+        expect(cell.holidayWeek).toBeNull()
     })
 
     // The fault he found in the first design: a day nobody rostered still has
@@ -366,56 +356,41 @@ describe('time off that is only part of a day', () => {
     })
 })
 
-describe('holiday hours are for the absence, not for each of its days', () => {
-    // The real one, from the week of 20 September. Fifteen hours from the 25th
-    // to the 27th is five a day, and the 27th is next week's. It was putting
-    // fifteen on all three, which tripled a holiday while still looking like a
-    // number somebody had worked out.
+describe('holiday hours are entered for a week', () => {
     const run = {
         id: 'a10', employee_id: 'e1', kind: 'holiday', status: 'approved',
-        starts_on: '2026-10-29', ends_on: '2026-10-31', hours: 15,
+        starts_on: '2026-10-29', ends_on: '2026-10-31',
     }
-    const single = {
-        id: 'a11', employee_id: 'e1', kind: 'holiday', status: 'approved',
-        starts_on: '2026-10-25', ends_on: '2026-10-25', hours: 5,
-    }
+    const rows = [
+        { employee_id: 'e1', week_start: WEEK, hours: '15.00' },
+        { employee_id: 'e1', week_start: '2026-11-01', hours: 8 },
+        { employee_id: 'e2', week_start: WEEK, hours: 30 },
+    ]
 
-    it('splits them evenly across the days it covers', () => {
-        for (const date of ['2026-10-29', '2026-10-30', '2026-10-31']) {
-            expect(dayCell({ person: aoife, date, absences: [run] }).holidayHours, date).toBe(5)
+    it('gives every day of the week the week’s own figure, never a share', () => {
+        for (const date of ['2026-10-25', '2026-10-29', '2026-10-31']) {
+            expect(dayCell({ person: aoife, date, absences: [run], holidayRows: rows }).holidayWeek, date).toBe(15)
         }
+        expect(dayCell({ person: aoife, date: '2026-11-01', holidayRows: rows }).holidayWeek).toBe(8)
     })
 
-    it('leaves a one day holiday as it is', () => {
-        expect(dayCell({ person: aoife, date: '2026-10-25', absences: [single] }).holidayHours).toBe(5)
-    })
-
-    it('adds the week up from two separate holidays', () => {
-        const row = personWeek({
-            person: aoife, weekStart: WEEK, absences: [single, run], restaurantRate: 15,
-        })
-        expect(row.holiday).toBe(20)
+    it('takes the week row from the table, days off or not', () => {
+        const row = personWeek({ person: aoife, weekStart: WEEK, holidayRows: rows, restaurantRate: 15 })
+        expect(row.holiday).toBe(15)
+        expect(row.total).toBe(15)
         expect(row.worked).toBe(0)
         expect(row.cost).toBe(0)
     })
 
-    // A holiday running past Saturday belongs to two weeks, and each takes only
-    // its own days. Anything else and the two weeks disagree about a payslip.
-    it('gives a week only the days that are in it', () => {
-        const over = { ...run, starts_on: '2026-10-30', ends_on: '2026-11-02', hours: 16 }
-        const row = personWeek({ person: aoife, weekStart: WEEK, absences: [over], restaurantRate: 15 })
-        // Four days at four hours, and two of them are in this week.
-        expect(row.holiday).toBe(8)
+    it('counts nothing for a holiday whose week has no row', () => {
+        const row = personWeek({ person: aoife, weekStart: WEEK, absences: [run], restaurantRate: 15 })
+        expect(row.holiday).toBe(0)
     })
 
-    it('says nothing for a kind that carries no hours', () => {
-        const sick = { id: 'a12', employee_id: 'e1', kind: 'sick', status: 'approved', starts_on: MON, ends_on: MON }
-        expect(dayCell({ person: aoife, date: MON, absences: [sick] }).holidayHours).toBe(0)
-    })
-
-    it('copes with a holiday nobody put hours on', () => {
-        const none = { ...single, hours: null }
-        expect(dayCell({ person: aoife, date: '2026-10-25', absences: [none] }).holidayHours).toBe(0)
+    it('tells 0 entered from nothing entered', () => {
+        const zero = [{ employee_id: 'e1', week_start: WEEK, hours: 0 }]
+        expect(dayCell({ person: aoife, date: MON, holidayRows: zero }).holidayWeek).toBe(0)
+        expect(dayCell({ person: aoife, date: MON }).holidayWeek).toBeNull()
     })
 })
 
@@ -453,7 +428,8 @@ describe("one person's week", () => {
     it('leaves holiday out of worked and keeps it in the total', () => {
         const withHoliday = personWeek({
             person: aoife, weekStart: WEEK, entries, restaurantRate: 15,
-            absences: [{ employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: '2026-10-28', ends_on: '2026-10-28', hours: 8 }],
+            absences: [{ employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: '2026-10-28', ends_on: '2026-10-28' }],
+            holidayRows: [{ employee_id: 'e1', week_start: WEEK, hours: 8 }],
         })
         expect(withHoliday.worked).toBe(23.88)
         expect(withHoliday.holiday).toBe(8)

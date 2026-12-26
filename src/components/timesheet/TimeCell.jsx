@@ -50,19 +50,10 @@ export default function TimeCell({
     // and a trial are worked time and keep their boxes, which is the thing the
     // first design got wrong.
     if (absence) {
-        // **The figure a holiday carries belongs to the whole holiday, not to
-        // this day.** It used to be a box in the cell holding the run's total,
-        // so a holiday of fifteen hours over three days showed 15 on each of
-        // them and invited somebody to edit a run from one day of it. That is
-        // the same confusion as the bug he found: a figure that looks like this
-        // day's and is not.
-        //
-        // So the cell shows this day's share and nothing else, and the way to
-        // change the run is to open the day, where the box can be labelled
-        // properly and say what it is for. What Team put in stands until
-        // somebody changes it there or here on purpose.
-        const runs = takesHours(absence.kind)
-        const share = cell.holidayHours
+        // **No figure here.** Holiday hours are entered a week at a time and
+        // are in the Holiday column; a figure in one day's cell reads as that
+        // day's. The cell only says when the week still has none.
+        const waiting = takesHours(absence.kind) && cell.holidayWeek === null
 
         return (
             <div className="flex items-start gap-1">
@@ -80,18 +71,10 @@ export default function TimeCell({
                     >
                         {absenceLabel(absence.kind)}
                     </span>
-                    {runs && (
-                        absence.hours == null
-                            ? (
-                                <span className="block text-[0.62rem] font-semibold text-accent-ink mt-0.5">
-                                    no hours yet
-                                </span>
-                            )
-                            : (
-                                <span className="block text-[0.62rem] text-gray-500 tabular-nums mt-0.5">
-                                    {share.toFixed(2)} this day
-                                </span>
-                            )
+                    {waiting && (
+                        <span className="block text-[0.62rem] font-semibold text-accent-ink mt-0.5">
+                            no hours yet
+                        </span>
                     )}
                 </button>
                 {canEdit && (

@@ -12,7 +12,7 @@
 // on their row and left there, because somebody back early from a holiday or
 // coming in for one shift is a real thing.
 
-import { addDays, fullDate, weekStartOf } from '@/lib/dates'
+import { addDays, fullDate, shortDate, weekStartOf } from '@/lib/dates'
 
 // The kinds, and what each one is called on screen.
 //
@@ -173,9 +173,16 @@ export function absenceProblem(form) {
     if (!form?.startsOn) return 'Put a first day on it.'
     const to = form.endsOn || form.startsOn
     if (to < form.startsOn) return 'The last day is before the first one.'
-    if (form.hours !== '' && form.hours != null && isNaN(Number(form.hours))) {
-        return 'The hours have to be a number.'
-    }
+    return ''
+}
+
+// What is wrong with a week's holiday hours as typed. Empty is fine: it is how
+// a week is left not entered.
+export function holidayHoursProblem(value) {
+    if (value === '' || value === null || value === undefined) return ''
+    const hours = Number(value)
+    if (!Number.isFinite(hours)) return 'The hours have to be a number.'
+    if (hours < 0 || hours > 168) return 'A week holds from 0 to 168 hours.'
     return ''
 }
 
@@ -272,6 +279,20 @@ export function weeksLeftWithoutHoliday(absences, before, after = null) {
     return weeksOfHoliday(before.starts_on, before.ends_on)
         .map(w => w.weekStart)
         .filter(w => !kept.has(w))
+}
+
+// Said before a delete or a change takes hours away with it, naming each week
+// and what it holds. Empty when none of those weeks has hours, so there is
+// nothing to ask about.
+export function removedHoursWords(rows, employeeId, weekStarts) {
+    const found = (weekStarts || [])
+        .map(weekStart => ({ weekStart, hours: holidayHoursFor(rows, employeeId, weekStart) }))
+        .filter(w => w.hours !== null)
+        .map(w => `${w.hours.toFixed(2)} hours in the week of ${shortDate(w.weekStart)}`)
+    if (!found.length) return ''
+
+    const all = found.length === 1 ? found[0] : `${found.slice(0, -1).join(', ')} and ${found[found.length - 1]}`
+    return `${all} will be removed too.`
 }
 
 // Newest first, which is the order somebody wants to read their own list in.

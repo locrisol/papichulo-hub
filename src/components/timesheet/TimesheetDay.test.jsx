@@ -12,9 +12,9 @@ const aoife = { id: 'e1', full_name: 'Aoife', hourly_rate: 16.5 }
 const cathal = { id: 'e2', full_name: 'Cathal', hourly_rate: null }
 
 function day(over = {}) {
-    const { entries = [], shifts = [], absences = [], people = [aoife, cathal], ...calls } = over
+    const { entries = [], shifts = [], absences = [], holidayRows = [], people = [aoife, cathal], ...calls } = over
     const rows = people.map(person => personWeek({
-        person, weekStart: WEEK, entries, absences, shifts,
+        person, weekStart: WEEK, entries, absences, shifts, holidayRows,
         restaurantRate: 15,
         today: '2026-11-02',
     }))
@@ -171,13 +171,26 @@ describe('a day off', () => {
         day({
             absences: [{
                 id: 'a1', employee_id: 'e1', kind: 'holiday', status: 'approved',
-                starts_on: DAY, ends_on: DAY, hours: 8,
+                starts_on: DAY, ends_on: DAY,
             }],
+            holidayRows: [{ employee_id: 'e1', week_start: WEEK, hours: 8 }],
         })
         // Once across the track for a computer, once on the name line for
         // a phone.
         expect(screen.getAllByText(/Holiday/)).toHaveLength(2)
-        expect(screen.getByText('8.00')).toBeInTheDocument()
+        // The hours are the week's, so none of them are put on this day.
+        expect(screen.queryByText('8.00')).not.toBeInTheDocument()
+        expect(screen.queryByText(/no hours yet/)).not.toBeInTheDocument()
+    })
+
+    it('says while the week of a holiday has no hours', () => {
+        day({
+            absences: [{
+                id: 'a1', employee_id: 'e1', kind: 'holiday', status: 'approved',
+                starts_on: DAY, ends_on: DAY,
+            }],
+        })
+        expect(screen.getAllByText(/Holiday · no hours yet/)).toHaveLength(2)
     })
 
     // Part of a day is not a day gone, so nothing is drawn across the row and

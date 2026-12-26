@@ -22,7 +22,7 @@ import { num, round2 } from '@/lib/format'
 import { spanHours, toSeconds } from '@/lib/clock'
 import { toMinutes, shiftMinutes, fmtHours } from '@/lib/roster'
 import {
-    wholeDayOn, absenceDays, holidayHoursInWeek, holidayHoursFor, isPartDay, awayRank, kindOf as absenceKind,
+    wholeDayOn, holidayHoursFor, isPartDay, awayRank, kindOf as absenceKind,
 } from '@/lib/absences'
 import { bankHolidayOn } from '@/lib/bankHolidays'
 
@@ -239,7 +239,7 @@ function hoursOf(entry) {
 const byStart = (a, b) => String(a.starts_at).localeCompare(String(b.starts_at))
 
 export function dayCell({
-    person, date, entries = [], absences = [], shifts = [], imported = false, asking = true,
+    person, date, entries = [], absences = [], shifts = [], holidayRows = [], imported = false, asking = true,
 }) {
     const mine = entries.filter(e => e.work_date === date)
     // **A whole day, not any time off at all.** Somebody who can work until
@@ -258,23 +258,7 @@ export function dayCell({
     const rostered = shifts.filter(s => s.shift_date === date).sort(byStart)
     const holiday = bankHolidayOn(date)
 
-    // An absence that carries hours is a holiday, and its hours are held apart
-    // from worked hours the way his HOLIDAY HOURS column always has been.
-    //
-    // **The hours are for the whole absence, not for each of its days.** A
-    // holiday from the 25th to the 27th carrying fifteen hours is five a day,
-    // and putting fifteen on all three was worth catching: it tripled a
-    // holiday and the total still looked like a number. The roster has always
-    // split them evenly, and evenly is right for the reason written on
-    // holidayHoursInWeek: what they would have been rostered is a guess, and
-    // the even pieces always add back up to what is on the payslip.
-    const share = absence && absenceKind(absence.kind).hours && absence.hours != null
-        ? Number(absence.hours) / (absenceDays(absence) || 1)
-        : 0
-    const holidayHours = Number.isFinite(share) ? Math.round(share * 100) / 100 : 0
-
     const hours = mine.reduce((total, entry) => total + hoursOf(entry), 0)
-
 
     return {
         date,
@@ -283,7 +267,10 @@ export function dayCell({
         rostered,
         bankHoliday: holiday,
         hours: Math.round(hours * 100) / 100,
-        holidayHours,
+        // What this day's week pays in holiday, or null while nobody has
+        // entered it. **The week's figure, not a share of it for this day**:
+        // the hours are entered a week at a time and no day owns any of them.
+        holidayWeek: holidayHoursFor(holidayRows, person.id, weekStartOf(date)),
         // Somebody worked a day nobody planned. Worth saying on the cell: it is
         // the only way unplanned hours ever become visible.
         //
@@ -358,7 +345,7 @@ export function dayCell({
 // app should be working out, the same call as the one that keeps payroll out
 // of it altogether.
 export function personWeek({
-    person, weekStart, entries = [], absences = [], shifts = [],
+    person, weekStart, entries = [], absences = [], shifts = [], holidayRows = [],
     restaurantRate = 0, imported = false, today = todayISO(),
 }) {
     const mine = entries.filter(e => belongsTo(e, person))
@@ -376,7 +363,7 @@ export function personWeek({
     const asking = today > weekDates(weekStart)[6]
 
     const days = weekDates(weekStart).map(date => dayCell({
-        person, date, entries: mine, absences, shifts: theirs, imported, asking,
+        person, date, entries: mine, absences, shifts: theirs, holidayRows, imported, asking,
     }))
 
     // Bank holiday hours are held apart because that is the whole of what the
@@ -384,11 +371,9 @@ export function personWeek({
     // not work the entitlement out, by his decision, and it does not need to.
     const bankHoliday = days.reduce((t, d) => t + (d.bankHoliday ? d.hours : 0), 0)
     const worked = days.reduce((t, d) => t + d.hours, 0)
-    // Asked of the roster's own function rather than added up from the cells,
-    // so the two screens cannot disagree and the rounding happens once. It also
-    // counts only the days inside this week, which is what makes a holiday
-    // running into next Sunday come out right on both sides.
-    const holiday = holidayHoursInWeek(absences, person.id, days.map(d => d.date))
+    // The week's own figure, whether or not a day is marked away: hours typed
+    // with no days off are still paid.
+    const holiday = holidayHoursFor(holidayRows, person.id, weekStart) ?? 0
 
     const rate = rateFor(person, restaurantRate)
 
@@ -1209,8 +1194,14 @@ export function weekOneOver(period, today) {
 // more length, in their own words.
 export function changeShort(change) {
     const days = change.days.length ? ` (${change.days.map(d => dayLabel(d.date)).join(', ')})` : ''
-    if (change.added) return `${change.name}: added since${days}.`
-    if (change.gone) return `${change.name}: taken off since${days}.`
+    // Holiday hours are said for somebody added or gone: they can be all there
+    // was of them, and there is no day to name.
+    const holiday = side => {
+        const value = change.figures?.find(f => f.field === 'holiday')?.[side]
+        return value ? ` with ${fmtHours(value)} h holiday` : ''
+    }
+    if (change.added) return `${change.name}: added since${holiday('now')}${days}.`
+    if (change.gone) return `${change.name}: taken off since${holiday('was')}${days}.`
     if (!change.figures.length) return `${change.name}: times changed, the hours are the same${days}.`
     const say = ({ field, was, now }) => {
         const words = CHANGE_WORDS[field]

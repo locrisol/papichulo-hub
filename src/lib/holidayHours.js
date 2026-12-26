@@ -8,7 +8,9 @@ const emptied = hours => hours === '' || hours === null || hours === undefined
 // `weeks` is [{ weekStart, hours }] for one person. An emptied box takes the
 // row away rather than saving 0: no row is not entered, and 0 is somebody
 // saying nothing that week. Gives back the error, or null.
-export async function saveHolidayHours({ restaurantId, employeeId, weeks = [], userId }) {
+// Who typed a week first is the column's own default, so a later correction
+// does not rewrite it.
+export async function saveHolidayHours({ restaurantId, employeeId, weeks = [] }) {
     const filled = weeks.filter(w => !emptied(w.hours))
     const gone = weeks.filter(w => emptied(w.hours)).map(w => w.weekStart)
 
@@ -19,7 +21,6 @@ export async function saveHolidayHours({ restaurantId, employeeId, weeks = [], u
                 employee_id: employeeId,
                 week_start: w.weekStart,
                 hours: Number(w.hours),
-                created_by: userId ?? null,
             })),
             { onConflict: 'employee_id,week_start' },
         )

@@ -544,6 +544,9 @@ describe('the mail itself', () => {
             'Week 1 is 25 to 31 October and week 2 is 1 to 7 November. Bank holiday and holiday hours are not in Worked.',
         )
         expect(built().html).toContain('Sent from the Papi Chulo Hub.&#32;Hours only, not pay.')
+        const foot = built().html.replace(/&#32;/g, ' ').replace(/\s+/g, ' ')
+        expect(foot).toContain('Holiday hours are entered for each week, Sunday to Saturday.')
+        expect(foot).not.toContain('split evenly')
     })
 
     it('names the week of the bank holiday in its heading', () => {
