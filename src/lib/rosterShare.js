@@ -9,12 +9,12 @@
 // everything else here is for the wall and for the accountant.
 
 import { dayState, availabilityOn, availabilityStart } from '@/lib/availability'
-import { fullDate, shortDate, DAY_NAMES } from '@/lib/dates'
+import { fullDate, shortDate, DAY_NAMES, weekStartOf } from '@/lib/dates'
 import {
     weekRows, dayTotals, endLabel, shortTime, dayBreakLabels, fmtHours, hoursForDate, isClosedWeekday, shiftEdges,
     hoursChange, shiftTouchesChange,
 } from '@/lib/roster'
-import { wholeDaysOn, holidayHoursInWeek } from '@/lib/absences'
+import { wholeDaysOn, holidayHoursFor } from '@/lib/absences'
 import { extraLabel, whatIsOn } from '@/lib/dayExtras'
 import { rowsOn, chipWords, ownRows, sharedRows, placeName } from '@/lib/nearby'
 import { onDate, showsOnRoster, kindLabel, bandsForWeek, labelsOf } from '@/lib/diary'
@@ -59,7 +59,7 @@ export function shareName(restaurantName, weekStart, extension) {
 // the screen never showed them.
 export function weekTable({
     dates, employees, shifts, dayNotes, nearby, nearbyPlaces, diary, openingHours, restaurantName,
-    absences, standingNote, today,
+    absences, holidayRows, standingNote, today,
 }) {
     // The first date somebody's availability is allowed to say anything about.
     // Taken as an argument so it can be pinned in a test rather than moving
@@ -109,10 +109,9 @@ export function weekTable({
     const people = weekRows(employees, shifts, dates).map(row => ({
         name: row.employee.full_name,
         hours: fmtHours(row.hours),
-        // What of their holiday falls in this week. Empty rather than 0.00
-        // when there is none, so a column of figures is only the people it is
-        // about.
-        holiday: holidayHoursInWeek(absences, row.employee.id, dates) || '',
+        // What this week pays them in holiday. Empty rather than 0.00 when
+        // there is none, so a column of figures is only the people it is about.
+        holiday: holidayHoursFor(holidayRows, row.employee.id, weekStartOf(dates[0])) || '',
         days: row.days.map(day => {
             const hours = hoursFor(day.date)
             const change = head.find(h => h.date === day.date)?.change || null

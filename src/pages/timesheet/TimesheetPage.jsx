@@ -15,7 +15,11 @@ import {
     withGuests, whose, statesFor, guestName, guestNameProblem, weekAsSent, earlierSends, changeNames,
 } from '@/lib/timesheet'
 import { resolveTarget } from '@/lib/costTargets'
-import { kindLabel as absenceLabel } from '@/lib/absences'
+import {
+    kindLabel as absenceLabel, takesHours, holidayHoursFor, weeksOfHoliday, weeksLeftWithoutHoliday,
+    removedHoursWords,
+} from '@/lib/absences'
+import { saveHolidayHours } from '@/lib/holidayHours'
 import {
     card, cardEdge, pageTitle, segmentTrack, segmentButton, dateField, secondaryButton,
     primaryButton, rowButton,
@@ -154,6 +158,9 @@ export default function TimesheetPage() {
     // the clock out. The cell itself says it either way, where nothing moves.
     const [workingOn, setWorkingOn] = useState(null)
     const [absences, setAbsences] = useState([])
+    const [holidayRows, setHolidayRows] = useState([])
+    // The last save of holiday hours, done or on its way.
+    const hoursSaving = useRef(Promise.resolve())
     const [shifts, setShifts] = useState([])
     // Whether the till's report covering this week has been read in. It decides
     // one thing: a rostered shift with nothing against it is a question on a
@@ -216,7 +223,7 @@ export default function TimesheetPage() {
             setLoading(true)
             setError('')
 
-            const [team, worked, away, rostered, week, takings, targets, kept] = await Promise.all([
+            const [team, worked, away, holidays, rostered, week, takings, targets, kept] = await Promise.all([
                 supabase.from('employees')
                     .select('id, full_name, hourly_rate, sort_order, started_on, ended_on')
                     .eq('restaurant_id', restaurantId)
@@ -229,6 +236,10 @@ export default function TimesheetPage() {
                     .select('*')
                     .eq('restaurant_id', restaurantId)
                     .lte('starts_on', weekEnd).gte('ends_on', weekStart),
+                supabase.from('holiday_hours')
+                    .select('employee_id, week_start, hours')
+                    .eq('restaurant_id', restaurantId)
+                    .eq('week_start', weekStart),
                 supabase.from('roster_shifts')
                     .select('id, employee_id, shift_date, starts_at, ends_at')
                     .eq('restaurant_id', restaurantId)
@@ -252,7 +263,7 @@ export default function TimesheetPage() {
                     .order('sent_at', { ascending: false }),
             ])
 
-            const failed = team.error || worked.error || away.error || rostered.error
+            const failed = team.error || worked.error || away.error || holidays.error || rostered.error
             if (failed) { setError(friendlyError(failed)); setLoading(false); return }
 
             // Somebody who left before this week, or starts after it, is not on
@@ -267,6 +278,7 @@ export default function TimesheetPage() {
             setDrafts({})
             setTyping({})
             setAbsences(away.data || [])
+            setHolidayRows(holidays.data || [])
             setShifts(rostered.data || [])
             setImported(Boolean(week.data?.imported_at))
             setFiledAt(week.data?.filed_at || null)
@@ -311,9 +323,9 @@ export default function TimesheetPage() {
     )
 
     const rows = useMemo(() => everyone.map(person => personWeek({
-        person, weekStart, entries: shown, absences, shifts,
+        person, weekStart, entries: shown, absences, shifts, holidayRows,
         restaurantRate, imported,
-    })), [everyone, weekStart, shown, absences, shifts, restaurantRate, imported])
+    })), [everyone, weekStart, shown, absences, shifts, holidayRows, restaurantRate, imported])
 
     // **Whether this week has changed since an email carried it** (his, 9
     // November 2026: once the owners have a week, a change to it is "a bigger
@@ -323,9 +335,9 @@ export default function TimesheetPage() {
     // red away.
     const sentWeek = useMemo(() => {
         if (!period || (!filedAt && !copies.rows.length)) return null
-        const now = weekAsSent({ team, entries, absences, periodStart: period.start, weekStart })
+        const now = weekAsSent({ team, entries, absences, holidayRows, periodStart: period.start, weekStart })
         return earlierSends({ weeks: [{ weekStart, now }], sends: copies.rows, filed: { [weekStart]: filedAt } })[0]
-    }, [period, filedAt, copies, team, entries, absences, weekStart])
+    }, [period, filedAt, copies, team, entries, absences, holidayRows, weekStart])
     const changedSince = sentWeek?.changes?.length ? sentWeek.changes : []
 
     const totals = weekTotals(rows)
@@ -601,6 +613,8 @@ export default function TimesheetPage() {
     // always kept them: somebody filling in Friday afternoon is recording that
     // she was off sick, not asking for leave.
     async function setState(person, cell, key) {
+        // A figure the hours box has just sent is let land first.
+        await hoursSaving.current
         const state = STATE_KEYS.find(s => s.key === key)
         if (!state) return
         setError('')
@@ -663,11 +677,6 @@ export default function TimesheetPage() {
                 kind: state.value,
                 starts_on: cell.date,
                 ends_on: cell.date,
-                // Left empty on purpose. A holiday carries the hours it
-                // comes to off the payslip and the Hub has no way of knowing
-                // them: eight would be a made up figure going to an
-                // accountant. The roster's own dialog leaves it empty too.
-                hours: null,
                 status: 'approved',
                 created_by: user?.id,
                 decided_by: user?.id,
@@ -700,13 +709,42 @@ export default function TimesheetPage() {
     async function clear(person, cell) {
         setError('')
 
+        await hoursSaving.current
+
         if (cell.absence) {
+            // A holiday takes with it the hours of any week it leaves with no
+            // holiday in it. Both reads are of everything this person has, not
+            // just this week's: another holiday of theirs may still cover one.
+            let gone = []
+            let hoursWords = ''
+            if (takesHours(cell.absence.kind)) {
+                const weeks = weeksOfHoliday(cell.absence.starts_on, cell.absence.ends_on).map(w => w.weekStart)
+                const [off, paid] = await Promise.all([
+                    supabase.from('absences').select('*').eq('employee_id', person.id),
+                    supabase.from('holiday_hours')
+                        .select('employee_id, week_start, hours')
+                        .eq('employee_id', person.id)
+                        .in('week_start', weeks),
+                ])
+                // Deleted without seeing them, its hours would go on being
+                // paid with no holiday to show for them.
+                if (off.error || paid.error) {
+                    finish(null, 'The holiday hours could not be read, so this holiday has not been deleted. Try again. '
+                        + friendlyError(off.error || paid.error))
+                    return
+                }
+                gone = weeksLeftWithoutHoliday(off.data, cell.absence)
+                    .filter(w => holidayHoursFor(paid.data, person.id, w) !== null)
+                hoursWords = removedHoursWords(paid.data, person.id, gone)
+            }
+
             const ok = await confirm({
                 title: 'Delete this time off?',
                 message: `${absenceLabel(cell.absence.kind)} for ${person.full_name}, `
                     + `${fullDate(cell.absence.starts_on)}`
                     + `${cell.absence.ends_on !== cell.absence.starts_on ? ` to ${fullDate(cell.absence.ends_on)}` : ''}. `
-                    + 'It goes from the roster and the team page too, not just from here.',
+                    + 'It goes from the roster and the team page too, not just from here.'
+                    + (hoursWords ? ` ${hoursWords}` : ''),
                 confirmLabel: 'Delete',
                 tone: 'danger',
             })
@@ -716,6 +754,19 @@ export default function TimesheetPage() {
             const { error: failed } = await supabase.from('absences').delete().eq('id', cell.absence.id)
             if (finish(failed)) return
             setAbsences(was => was.filter(a => a.id !== cell.absence.id))
+
+            if (!gone.length) return
+            const kept = await saveHolidayHours({
+                restaurantId,
+                employeeId: person.id,
+                weeks: gone.map(w => ({ weekStart: w, hours: '' })),
+            })
+            if (kept) {
+                finish(null, 'The time off is deleted, but its holiday hours are still saved. '
+                    + `Remove them in the roster's Holiday column. ${friendlyError(kept)}`)
+                return
+            }
+            setHolidayRows(was => was.filter(r => !(r.employee_id === person.id && gone.includes(r.week_start))))
             return
         }
 
@@ -739,20 +790,34 @@ export default function TimesheetPage() {
         forget(person, cell)
     }
 
-    // The hours a holiday came to, typed in the cell rather than guessed. One
-    // figure for the whole run, which is how absences has always held it, so
-    // typing it on any day of a holiday sets it for all of them.
-    async function setHolidayHours(cell, value) {
-        if (!cell.absence) return
-        const hours = value === '' ? null : Number(value)
-        if (value !== '' && !Number.isFinite(hours)) return
+    // What somebody's holiday pays in the week on screen, typed in the day's
+    // own dialog. An emptied box takes the week's figure away. Says whether it
+    // was kept, so the box can go back if it was not.
+    // One after another, and the latest held on to: Delete pressed straight
+    // after typing has to wait for the figure the box sent on being left, or
+    // the hours land after the holiday has gone.
+    function setHolidayHours(person, value) {
+        const run = hoursSaving.current.then(() => writeHolidayHours(person, value))
+        hoursSaving.current = run.catch(() => {})
+        return run
+    }
 
-        setAbsences(was => was.map(a => (a.id === cell.absence.id ? { ...a, hours } : a)))
+    async function writeHolidayHours(person, value) {
         setSaving(true)
-        const { data, error: failed } = await supabase.from('absences')
-            .update({ hours }).eq('id', cell.absence.id).select()
-        if (finish(failed)) return
-        if (!data?.length) { finish(null, 'That could not be saved, so nothing has changed.'); return }
+        const failed = await saveHolidayHours({
+            restaurantId,
+            employeeId: person.id,
+            weeks: [{ weekStart, hours: value }],
+        })
+        if (finish(failed)) return false
+
+        setHolidayRows(was => {
+            const others = was.filter(r => !(r.employee_id === person.id && r.week_start === weekStart))
+            return value === ''
+                ? others
+                : [...others, { employee_id: person.id, week_start: weekStart, hours: Number(value) }]
+        })
+        return true
     }
 
     // Why a shift is what it is, in his words, going out with the week. Saved
@@ -1203,7 +1268,7 @@ export default function TimesheetPage() {
                     onState={key => setState(open.row.person, open.cell, key)}
                     onClear={() => { clear(open.row.person, open.cell); setEditing(null) }}
                     onAdd={() => addSpan(open.row.person, open.cell)}
-                    onHours={value => setHolidayHours(open.cell, value)}
+                    onHours={value => setHolidayHours(open.row.person, value)}
                     onNote={(entry, text) => setNote(open.row.person, open.cell, entry, text)}
                 />
             )}

@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen, waitFor, fireEvent, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { mockSupabase, renderWithRouter, tableOf, makeQuery, heldQuery, A_RESTAURANT, A_MANAGER } from '@/test/helpers'
-import { todayISO, weekStartOf, addDays } from '@/lib/dates'
+import { todayISO, weekStartOf, addDays, shortDate } from '@/lib/dates'
 import { NEARBY_FAILED } from '@/lib/nearby'
 
 // The roster as a store manager sees it unless a test says otherwise, with the
@@ -38,6 +38,10 @@ vi.mock('@/context/confirm', () => ({ useConfirm: () => () => Promise.resolve(tr
 vi.mock('@/lib/rosterMail', () => ({
     emailTheAnswer: vi.fn(), emailTheShiftDecision: vi.fn(),
 }))
+
+// What the picture was made of.
+const pictured = vi.fn(() => Promise.resolve(new Blob(['x'])))
+vi.mock('@/lib/rosterImage', () => ({ weekImageBlob: (...args) => pictured(...args) }))
 
 const { default: RosterPage } = await import('./RosterPage')
 
@@ -301,5 +305,224 @@ describe('answering time off', () => {
         await waitFor(() => expect(db.rpc).toHaveBeenCalledWith('answer_time_off', {
             request_id: 'a1', answer: 'declined', clear_shift_ids: [],
         }))
+    })
+})
+
+describe('holiday hours on the week', () => {
+    const SUNDAY = weekStartOf(todayISO())
+    const published = [{ ...tables.roster_shifts[0], published_at: '2026-01-01T10:00:00Z' }]
+    let written
+    let asked
+    let refuse
+
+    function hours({ rows = [], readFails = false } = {}) {
+        written = []
+        asked = []
+        refuse = false
+        const usual = db.from
+        db.from = vi.fn(table => {
+            if (table === 'roster_shifts') return tableOf(published)
+            if (table !== 'holiday_hours') return usual(table)
+            const query = makeQuery(readFails
+                ? { data: null, error: { message: 'offline' } }
+                : { data: rows, error: null })
+            query.eq = vi.fn((column, value) => { asked.push([column, value]); return query })
+            query.upsert = vi.fn(values => {
+                written.push(...values)
+                return makeQuery({ data: null, error: refuse ? { message: 'Refused by the database.' } : null })
+            })
+            return query
+        })
+    }
+    const box = () => screen.findByLabelText(/^Holiday hours for Ana, week of/)
+    const share = () => screen.getByRole('button', { name: 'Share as a picture' })
+
+    it('reads this week’s, shows them and writes what is typed', async () => {
+        hours({ rows: [{ employee_id: 'emp1', week_start: SUNDAY, hours: 8 }] })
+        renderWithRouter(<RosterPage />)
+        const field = await box()
+        expect(field).toHaveValue('8')
+        expect(asked).toContainEqual(['week_start', SUNDAY])
+
+        await userEvent.clear(field)
+        await userEvent.type(field, '21')
+        await userEvent.tab()
+
+        await waitFor(() => expect(written).toEqual([
+            { restaurant_id: 'r1', employee_id: 'emp1', week_start: SUNDAY, hours: 21 },
+        ]))
+        await waitFor(() => expect(field).toHaveValue('21'))
+        // The shifts and what has gone out are left as they were.
+        expect(screen.getByText('This week is published. Send it out.')).toBeInTheDocument()
+        expect(share()).toBeEnabled()
+    })
+
+    it('says when a save is refused, and puts the box back', async () => {
+        hours()
+        renderWithRouter(<RosterPage />)
+        const field = await box()
+        refuse = true
+        await userEvent.type(field, '21')
+        await userEvent.tab()
+        expect(await screen.findByText('Not saved')).toBeInTheDocument()
+        expect(field).toHaveValue('')
+    })
+
+    it('neither types nor shares hours it could not read', async () => {
+        hours({ readFails: true })
+        renderWithRouter(<RosterPage />)
+        expect(await box()).toBeDisabled()
+        expect(screen.getByText(/holiday hours could not be read, so none can be typed/)).toBeInTheDocument()
+        expect(share()).toBeDisabled()
+        expect(screen.getByText('The holiday hours could not be read, so the week cannot be shared.')).toBeInTheDocument()
+    })
+})
+
+// The things that happen while a figure is still on its way.
+describe('holiday hours still being saved', () => {
+    const SUNDAY = weekStartOf(todayISO())
+    const shiftRow = tables.roster_shifts[0]
+    const paid = hours => [{ employee_id: 'emp1', week_start: SUNDAY, hours }]
+    let rows
+    // Set to hold the next write, or the next reading, until the test lets go.
+    let holdWrite
+    let holdRead
+
+    beforeEach(() => {
+        rows = paid(8)
+        holdWrite = null
+        holdRead = null
+        pictured.mockClear()
+        URL.createObjectURL = vi.fn(() => 'blob:x')
+        URL.revokeObjectURL = vi.fn()
+        HTMLAnchorElement.prototype.click = vi.fn()
+    })
+
+    function hours({ published = true } = {}) {
+        const shifts = [{ ...shiftRow, published_at: published ? '2026-01-01T10:00:00Z' : null }]
+        const usual = db.from
+        db.from = vi.fn(table => {
+            if (table === 'roster_shifts') return tableOf(shifts)
+            if (table !== 'holiday_hours') return usual(table)
+            const query = makeQuery({ data: rows, error: null })
+            const select = query.select
+            query.select = vi.fn((...args) => {
+                if (!holdRead) return select(...args)
+                const held = heldQuery({ data: rows, error: null })
+                holdRead.push(held.release)
+                holdRead = null
+                return held.chain
+            })
+            query.upsert = vi.fn(values => {
+                const land = error => {
+                    if (!error) rows = paid(values[0].hours)
+                    return { data: null, error }
+                }
+                if (!holdWrite) return makeQuery(land(null))
+                let answer
+                const answered = new Promise(resolve => { answer = error => resolve(land(error)) })
+                holdWrite.push(answer)
+                holdWrite = null
+                return { then: (...then) => answered.then(...then) }
+            })
+            return query
+        })
+    }
+    const box = () => screen.findByLabelText(/^Holiday hours for Ana, week of/)
+    const share = () => screen.getByRole('button', { name: /Share as a picture|Saving hours/ })
+    async function type(figure) {
+        const field = await box()
+        await userEvent.clear(field)
+        await userEvent.type(field, figure)
+        return field
+    }
+    const tick = () => new Promise(resolve => setTimeout(resolve, 30))
+
+    it('shares the figure typed, on the one press that left the box', async () => {
+        hours()
+        renderWithRouter(<RosterPage />)
+        await type('21')
+        const writes = []
+        holdWrite = writes
+        await userEvent.click(share())
+        expect(pictured).not.toHaveBeenCalled()
+        writes[0](null)
+        await waitFor(() => expect(pictured).toHaveBeenCalledTimes(1))
+        expect(pictured.mock.calls[0][0].people[0].holiday).toBe('21.00')
+    })
+
+    it('makes no picture when that figure is refused', async () => {
+        hours()
+        renderWithRouter(<RosterPage />)
+        await type('21')
+        const writes = []
+        holdWrite = writes
+        await userEvent.click(share())
+        writes[0]({ message: 'Refused by the database.' })
+        expect(await screen.findByText('The holiday hours were not saved, so nothing was made.')).toBeInTheDocument()
+        expect(pictured).not.toHaveBeenCalled()
+    })
+
+    it('asks for one more press when the phone has stopped listening', async () => {
+        hours()
+        const late = Object.assign(new Error('no'), { name: 'NotAllowedError' })
+        navigator.canShare = () => true
+        navigator.share = () => Promise.reject(late)
+        try {
+            renderWithRouter(<RosterPage />)
+            await box()
+            await userEvent.click(share())
+            expect(await screen.findByText('Press Share as a picture again.')).toBeInTheDocument()
+        } finally {
+            delete navigator.canShare
+            delete navigator.share
+        }
+    })
+
+    it('keeps a saved figure over an older reading that comes back after it', async () => {
+        hours({ published: false })
+        renderWithRouter(<RosterPage />)
+        const field = await box()
+        const reads = []
+        holdRead = reads
+        // Publishing reads the week again, quietly.
+        await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
+        await waitFor(() => expect(reads).toHaveLength(1))
+        await type('21')
+        await userEvent.tab()
+        await waitFor(() => expect(rows).toEqual(paid(21)))
+        await tick()
+        reads[0]()
+        await tick()
+        expect(field).toHaveValue('21')
+    })
+
+    it('names the person and the week of a save refused after moving on', async () => {
+        hours()
+        renderWithRouter(<RosterPage />)
+        await type('21')
+        const writes = []
+        holdWrite = writes
+        await userEvent.click(screen.getByRole('button', { name: 'Next week' }))
+        await waitFor(() => expect(writes).toHaveLength(1))
+        await tick()
+        writes[0]({ message: 'Refused by the database.' })
+        expect(await screen.findByText(
+            new RegExp(`^Ana's holiday hours for the week of ${shortDate(SUNDAY)} were not saved\\. .*Refused`),
+        )).toBeInTheDocument()
+    })
+
+    it('has Time off wait for it before reading', async () => {
+        hours()
+        renderWithRouter(<RosterPage />)
+        await type('21')
+        const writes = []
+        holdWrite = writes
+        await userEvent.click(screen.getByRole('button', { name: 'Time off' }))
+        const dialog = await screen.findByRole('dialog', { name: 'Time off' })
+        await tick()
+        expect(within(dialog).getByText('Reading...')).toBeInTheDocument()
+        writes[0](null)
+        await waitFor(() => expect(within(dialog).queryByText('Reading...')).not.toBeInTheDocument())
     })
 })

@@ -15,9 +15,9 @@ const aoife = { id: 'e1', full_name: 'Aoife', hourly_rate: 16.5 }
 const cathal = { id: 'e2', full_name: 'Cathal', hourly_rate: null }
 
 function grid(over = {}) {
-    const { entries = [], shifts = [], absences = [], people = [aoife, cathal], percent, target } = over
+    const { entries = [], shifts = [], absences = [], holidayRows = [], people = [aoife, cathal], percent, target } = over
     const rows = people.map(person => personWeek({
-        person, weekStart: WEEK, entries, absences, shifts,
+        person, weekStart: WEEK, entries, absences, shifts, holidayRows,
         restaurantRate: 15,
         // The week under test is in October 2026 and nothing is asked about a
         // week that has not finished, so now is pinned after it.
@@ -71,7 +71,7 @@ describe('Tab, which goes box to box and nowhere else', () => {
     // the way from Monday to Tuesday.
     it('steps from one box straight to the next', async () => {
         grid({
-            absences: [{ id: 'a1', employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: TUE, ends_on: TUE, hours: 8 }],
+            absences: [{ id: 'a1', employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: TUE, ends_on: TUE }],
             entries: [{ id: 't1', employee_id: 'e1', work_date: MON, starts_at: '09:00:00', ends_at: '17:00:00', kind: 'worked', note: 'stayed to close' }],
         })
 
@@ -84,7 +84,7 @@ describe('Tab, which goes box to box and nowhere else', () => {
 
     it('leaves every one of them pressable', () => {
         grid({
-            absences: [{ id: 'a1', employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: TUE, ends_on: TUE, hours: 8 }],
+            absences: [{ id: 'a1', employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: TUE, ends_on: TUE }],
         })
         // The Holiday column heading says the same word, so the chip is asked
         // for by where it is rather than by what it says.
@@ -190,7 +190,8 @@ describe('a letter sets the day', () => {
 describe('what the cells say', () => {
     it('draws a holiday as the roster draws it, not as a number', () => {
         grid({
-            absences: [{ id: 'a1', employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: TUE, ends_on: TUE, hours: 8 }],
+            absences: [{ id: 'a1', employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: TUE, ends_on: TUE }],
+            holidayRows: [{ employee_id: 'e1', week_start: WEEK, hours: 8 }],
         })
         // Her row: the chip in the cell, 8.00 in the Holiday column, and
         // nothing in Worked. That is where his sheet has always kept it.
@@ -201,41 +202,56 @@ describe('what the cells say', () => {
         expect(figures).toEqual(['8.00', '0.00', '€0.00'])
     })
 
-    // **The figure belongs to the whole holiday, not to this day.** The cell
-    // used to hold a box with the run's total in it, so fifteen hours over
-    // three days showed 15 on each and invited somebody to edit a run from one
-    // day of it. The cell shows this day's share and opens the day to change
-    // anything, where the box can say what it is for.
+    // **The figure belongs to the week, not to any day of it.** The cell says
+    // which days they are away and the Holiday column says what the week pays.
+    // Opening the day is the way to change it.
     it('never puts an hours box in the grid', () => {
         grid({
-            absences: [{ id: 'a1', employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: TUE, ends_on: TUE, hours: 8 }],
+            absences: [{ id: 'a1', employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: TUE, ends_on: TUE }],
         })
-        expect(screen.queryByLabelText('Holiday hours')).not.toBeInTheDocument()
+        expect(screen.queryByLabelText(/Holiday hours/)).not.toBeInTheDocument()
     })
 
-    it('says so when nobody has put hours on it yet', () => {
+    it('says so while the week has no hours', () => {
         grid({
-            absences: [{ id: 'a1', employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: TUE, ends_on: TUE, hours: null }],
+            absences: [{ id: 'a1', employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: TUE, ends_on: TUE }],
         })
         expect(screen.getByText('no hours yet')).toBeInTheDocument()
     })
 
+    // 0 is somebody saying nothing that week, not nobody having said.
+    it('takes 0 as hours that have been entered', () => {
+        grid({
+            absences: [{ id: 'a1', employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: TUE, ends_on: TUE }],
+            holidayRows: [{ employee_id: 'e1', week_start: WEEK, hours: 0 }],
+        })
+        expect(screen.queryByText('no hours yet')).not.toBeInTheDocument()
+    })
+
     it('opens the day when the holiday is pressed', async () => {
         const calls = grid({
-            absences: [{ id: 'a1', employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: TUE, ends_on: TUE, hours: 8 }],
+            absences: [{ id: 'a1', employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: TUE, ends_on: TUE }],
         })
         // 'Holiday' is a column heading too, so ask the body for it.
         await userEvent.click(within(document.querySelector('tbody')).getByText('Holiday'))
         expect(calls.onOpen).toHaveBeenCalledWith(aoife, expect.objectContaining({ date: TUE }))
     })
 
-    it('tells you this day’s share, never the run’s total', () => {
+    it('puts no share of the week on each day of a holiday', () => {
         grid({
-            absences: [{ id: 'a1', employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: '2026-10-29', ends_on: '2026-10-31', hours: 15 }],
+            absences: [{ id: 'a1', employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: '2026-10-29', ends_on: '2026-10-31' }],
+            holidayRows: [{ employee_id: 'e1', week_start: WEEK, hours: 15 }],
         })
-        // Fifteen over three days. His real one, and the thing that was showing
-        // fifteen on every day of it.
-        expect(screen.getAllByText('5.00 this day')).toHaveLength(3)
+        expect(within(document.querySelector('tbody')).getAllByText('Holiday')).toHaveLength(3)
+        expect(screen.queryByText(/this day|^5\.00/)).not.toBeInTheDocument()
+        expect(screen.queryByText('no hours yet')).not.toBeInTheDocument()
+    })
+
+    it('shows the hours of a week with no day off marked', () => {
+        grid({ holidayRows: [{ employee_id: 'e1', week_start: WEEK, hours: 20 }] })
+        const hers = document.querySelectorAll('tbody tr')[0]
+        const figures = Array.from(hers.querySelectorAll('td.text-center')).map(td => td.textContent.trim())
+        expect(figures[0]).toBe('20.00')
     })
 
     it('says nothing about hours for a day off sick, which carries none', () => {

@@ -518,3 +518,16 @@ describe('a day with different hours', () => {
         expect(container.textContent).not.toMatch(/not 21:00/)
     })
 })
+
+// What a week of holiday pays is the managers' to read.
+describe('holiday hours and staff', () => {
+    it('neither asks for them nor shows a column for them', async () => {
+        renderWithRouter(<MyShiftsPage />)
+        fireEvent.click(await screen.findByRole('button', { name: 'Everyone' }))
+        // The manager's own table, in staff mode.
+        expect(await screen.findByRole('columnheader', { name: 'Hours' })).toBeInTheDocument()
+        expect(asked()).not.toContain('holiday_hours')
+        expect(screen.queryByRole('columnheader', { name: 'Holiday' })).toBeNull()
+        expect(screen.queryByLabelText(/Holiday hours/)).toBeNull()
+    })
+})

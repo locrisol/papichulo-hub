@@ -413,7 +413,7 @@ export default function ReportsListPage() {
                 .gte('work_date', from).lte('work_date', to),
             supabase
                 .from('absences')
-                .select('employee_id, kind, starts_on, ends_on, hours, status, can_work_from, can_work_to')
+                .select('employee_id, kind, starts_on, ends_on, status, can_work_from, can_work_to')
                 .eq('restaurant_id', restaurantId)
                 .lte('starts_on', to).gte('ends_on', from),
             supabase

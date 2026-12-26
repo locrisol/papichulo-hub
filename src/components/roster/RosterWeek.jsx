@@ -2,11 +2,12 @@ import { useState } from 'react'
 import { cardEdge, tableHeadRow, changedHours } from '@/lib/controlStyles'
 import ChangedHoursMark from '@/components/roster/ChangedHoursMark'
 import { NO_COLOUR } from '@/lib/team'
-import { fullDate, DAY_NAMES } from '@/lib/dates'
+import { fullDate, shortDate, weekStartOf, DAY_NAMES } from '@/lib/dates'
 import { dayState, windowsFor, windowsLabel, availabilityOn } from '@/lib/availability'
 import { AlertBadge, AlertStrip } from '@/components/roster/RosterAlerts'
 import { rowTint } from '@/lib/workRules'
-import { wholeDayOn, partDayOn, kindOf, holidayHoursInWeek } from '@/lib/absences'
+import { wholeDayOn, partDayOn, kindOf, holidayHoursFor } from '@/lib/absences'
+import HolidayBox from '@/components/roster/HolidayBox'
 import { askedOff, partWords } from '@/lib/timeOff'
 import { AWAY } from '@/lib/rosterShare'
 import { extrasFor, whatIsOn, extraKey } from '@/lib/dayExtras'
@@ -51,10 +52,13 @@ import {
 //
 // The hours stay. Everybody sees everybody's, which is a decision rather than an
 // oversight: the picture already goes out to the whole group.
+//
+// Holiday hours are the one exception: what a week pays is the managers' to type
+// and to read, so the staff week has no column for it at all.
 export default function RosterWeek({
     dates, employees, shifts, positions, dayNotes, nearby, nearbyPlaces, diary, openingHours, standingNote, today,
     alerts, absences, onOpenShift, onNewShift, onOpenDay, onOpenDiary, onOpenWeekExtras, onOpenTimeOff,
-    shiftMark, staff = false,
+    shiftMark, staff = false, holidayRows, onSaveHoliday,
 }) {
     // Whose warnings are open. None to begin with (his, 17 October): the row is
     // tinted instead, and the mark beside the name opens what it is about.
@@ -121,16 +125,19 @@ export default function RosterWeek({
     // A row is as tall as its tallest cell, so a day with two shifts in it or a
     // long event name made every other cell on that row sit high with a gap
     // under it. The week reads as rows and the rows were not lining up.
-    // What of anybody's holiday falls in this week, and whether the column is
-    // worth having at all. An ordinary week is laid out exactly as it was.
-    const holidayFor = employee => holidayHoursInWeek(absences, employee.id, dates) || 0
-    const anyHoliday = (employees || []).some(e => holidayFor(e) > 0)
+    // The Holiday column is a manager's, and always there for one, since it is
+    // where the week's hours are typed. No rows is hours that have not been
+    // read, which is not the same as a week with none.
+    const holidayColumn = !staff
+    const weekStart = weekStartOf(dates[0])
+    const holidayFor = employee => (holidayRows ? holidayHoursFor(holidayRows, employee.id, weekStart) : undefined)
+    const onHoliday = employee => dates.some(d => wholeDayOn(absences, employee.id, d)?.kind === 'holiday')
 
     // The blank cells at the end of every row that is not about a person, so
     // all of them agree about how many columns there are.
     const tail = (
         <>
-            {anyHoliday && <td className="border-l border-border" />}
+            {holidayColumn && <td className="border-l border-border" />}
             <td className="border-l border-border" />
         </>
     )
@@ -171,15 +178,20 @@ export default function RosterWeek({
                 not. The staff column gave up the difference: the longest name
                 in either restaurant still fits in 36.
 
+                The Holiday column comes out of the same 68rem, which is what a
+                1440 laptop has room for: any wider and the week's own total
+                was cut off at the edge. On anything narrower the table scrolls
+                as it is, so there the days keep their width instead.
+
                 The names stay put while the days scroll only from md up. On a
                 phone they took a third of the screen and left room for about
                 two days (his, 17 October), so there the whole table scrolls. */}
-            <table className="w-full text-sm min-w-[68rem] table-fixed">
+            <table className={`w-full text-sm table-fixed min-w-[68rem] ${holidayColumn ? 'max-xl:min-w-[71rem]' : ''}`}>
                 <colgroup>
                     <col className="w-36" />
                     {dates.map(d => <col key={d} />)}
-                    {anyHoliday && <col className="w-20" />}
-                    <col className="w-20" />
+                    {holidayColumn && <col className="w-18" />}
+                    <col className={holidayColumn ? 'w-18' : 'w-20'} />
                 </colgroup>
                 <thead>
                     <tr className={tableHeadRow}>
@@ -209,12 +221,12 @@ export default function RosterWeek({
                                 </th>
                             )
                         })}
-                        {anyHoliday && (
-                            <th className="px-2 py-2 text-center text-xs w-20 border-r border-white/20">
+                        {holidayColumn && (
+                            <th className="px-2 py-2 text-center text-xs border-r border-white/20">
                                 Holiday
                             </th>
                         )}
-                        <th className="px-2 py-2 text-center text-xs w-20">Hours</th>
+                        <th className="px-2 py-2 text-center text-xs">Hours</th>
                     </tr>
                 </thead>
 
@@ -774,11 +786,18 @@ export default function RosterWeek({
                                         </td>
                                     )
                                 })}
-                                {anyHoliday && (
-                                    <td className="px-2 py-1.5 text-center align-middle font-semibold border-l border-border whitespace-nowrap">
-                                        {holidayFor(row.employee) > 0
-                                            ? <span className="text-blue-700">{fmtHours(holidayFor(row.employee))}</span>
-                                            : <span className="text-muted">—</span>}
+                                {/* Down both of their rows, so the box and
+                                    the words under it have the room without
+                                    making the week any taller. */}
+                                {holidayColumn && (
+                                    <td rowSpan={2} className="px-1 py-1 text-center align-middle border-l border-border">
+                                        <HolidayBox
+                                            key={`${row.employee.id}-${weekStart}`}
+                                            label={`Holiday hours for ${row.employee.full_name}, week of ${shortDate(weekStart)}`}
+                                            hours={holidayFor(row.employee)}
+                                            owed={onHoliday(row.employee)}
+                                            onSave={value => onSaveHoliday(row.employee.id, weekStart, value)}
+                                        />
                                     </td>
                                 )}
                                 <td className="px-2 py-1.5 text-center align-middle font-semibold text-gray-900 border-l border-border whitespace-nowrap">
@@ -807,12 +826,14 @@ export default function RosterWeek({
                                         ))}
                                     </td>
                                 ))}
-                                {tail}
+                                {/* No holiday cell, the one above reaches down
+                                    into this row. */}
+                                <td className="border-l border-border" />
                             </tr>,
 
                             hasAlerts ? (
                                 <tr key={`${row.employee.id}-alerts`} className="border-b-2 border-border">
-                                    <td colSpan={dates.length + (anyHoliday ? 3 : 2)} className="p-0">
+                                    <td colSpan={dates.length + (holidayColumn ? 3 : 2)} className="p-0">
                                         <AlertStrip findings={mineAlerts} open={alertsOpen(row.employee.id)} />
                                     </td>
                                 </tr>
@@ -843,7 +864,7 @@ export default function RosterWeek({
                                 {d.hours ? fmtHours(d.hours) : '—'}
                             </td>
                         ))}
-                        {anyHoliday && <td className="border-l border-white/20" />}
+                        {holidayColumn && <td className="border-l border-white/20" />}
                         {/* The week's own total, picked out from the seven days
                             beside it. It is the one number anybody is asked
                             about, and in the same green as the days it read as

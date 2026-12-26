@@ -45,6 +45,18 @@ async function accountRefusal(client, restaurantId, role) {
     return error?.code ?? null
 }
 
+// A week of holiday hours for somebody who cannot exist, so no row is made.
+// 2020-01-05 is a Sunday.
+async function holidayRefusal(client, restaurantId) {
+    const { error } = await client.from('holiday_hours').insert({
+        restaurant_id: restaurantId,
+        employee_id: NOBODY,
+        week_start: '2020-01-05',
+        hours: 1,
+    })
+    return error?.code ?? null
+}
+
 // Something sent for review from a supplier that cannot exist, so no row is
 // made: refused by the rules, or let through to fail on the missing supplier.
 async function requestRefusal(client, restaurantId) {
@@ -677,6 +689,13 @@ maybe('what each role can see and do', () => {
             expect(count, 'an employee can read what the hours emails said').toBe(0)
         })
 
+        // What a holiday pays (020) is for managers. No staff screen shows it.
+        it('can neither read nor write holiday hours', async () => {
+            const { count } = await countVisible(employee, 'holiday_hours')
+            expect(count, 'an employee can read holiday hours').toBe(0)
+            expect(await holidayRefusal(employee, ownRestaurantId)).toBe(REFUSED_BY_THE_RULES)
+        })
+
         it('is refused when writing a MIX recipe', async () => {
             const refused = await writeRefused(employee, 'mix_recipes', {
                 mix_product_id: NOBODY,
@@ -737,6 +756,15 @@ maybe('what each role can see and do', () => {
                 gross_sales: 1, net_sales: 1,
             })
             expect(refused).toBe(true)
+        })
+
+        // Holiday hours a week (020): their own restaurant and no other.
+        it('writes holiday hours at their own restaurant only', async () => {
+            const { data, error } = await manager.from('holiday_hours').select('restaurant_id')
+            expect(error).toBeNull()
+            expect(data.filter(r => r.restaurant_id !== ownRestaurantId), 'holiday_hours leaked rows').toHaveLength(0)
+            expect(await holidayRefusal(manager, ownRestaurantId)).toBe(PAST_THE_RULES)
+            expect(await holidayRefusal(manager, otherRestaurantId)).toBe(REFUSED_BY_THE_RULES)
         })
 
         // What an hours email said is written by the function alone, after it
@@ -1478,6 +1506,12 @@ maybe('what each role can see and do', () => {
         it('cannot read what the hours emails said', async () => {
             const { count } = await countVisible(anon, 'timesheet_sends')
             expect(count, 'timesheet_sends is readable by anybody').toBe(0)
+        })
+
+        it('cannot read or write holiday hours', async () => {
+            const { count } = await countVisible(anon, 'holiday_hours')
+            expect(count, 'holiday_hours is readable by anybody').toBe(0)
+            expect(await writeRefused(anon, 'holiday_hours', { employee_id: NOBODY })).toBe(true)
         })
 
         it('cannot call the functions that change the Recommended list', async () => {
