@@ -19,7 +19,7 @@ import { weekPdf } from '@/lib/rosterPdf'
 // to do anyway.
 export default function ShareWeekButton({
     dates, employees, shifts, dayNotes, nearby, nearbyPlaces, diary, openingHours, absences,
-    standingNote, restaurantName, weekStart, disabled,
+    holidayRows, savedHolidayRows, standingNote, restaurantName, weekStart, disabled,
 }) {
     const [busy, setBusy] = useState('')
     // What was said, and which week it was said about.
@@ -42,10 +42,20 @@ export default function ShareWeekButton({
     const fail = text => setFailed({ week: weekStart, text })
     const failure = failed?.week === weekStart ? failed.text : ''
 
-    const build = () => weekTable({
-        dates, employees, shifts, dayNotes, nearby, nearbyPlaces, diary, openingHours, absences,
-        standingNote, restaurantName,
-    })
+    // Pressed straight from a box of holiday hours, the figure in it is still
+    // on its way. Both buttons wait for it rather than being switched off,
+    // which would swallow the very press that sent it. Null when it was
+    // refused, and then nothing is made.
+    async function build() {
+        const rows = savedHolidayRows ? await savedHolidayRows() : holidayRows
+        if (!rows && savedHolidayRows) return null
+        return weekTable({
+            dates, employees, shifts, dayNotes, nearby, nearbyPlaces, diary, openingHours, absences,
+            holidayRows: rows, standingNote, restaurantName,
+        })
+    }
+
+    const REFUSED = 'The holiday hours were not saved, so nothing was made.'
 
     function save(blob, filename) {
         const url = URL.createObjectURL(blob)
@@ -58,11 +68,14 @@ export default function ShareWeekButton({
     }
 
     async function shareImage() {
-        setBusy('image')
+        setBusy('saving')
         setNote(null)
         setFailed(null)
         try {
-            const blob = await weekImageBlob(build())
+            const table = await build()
+            if (!table) { fail(REFUSED); return }
+            setBusy('image')
+            const blob = await weekImageBlob(table)
             const filename = shareName(restaurantName, weekStart, 'png')
             const file = new File([blob], filename, { type: 'image/png' })
 
@@ -77,7 +90,10 @@ export default function ShareWeekButton({
             }
         } catch (e) {
             // Somebody backing out of the share sheet is not a failure.
-            if (e?.name !== 'AbortError') fail('Could not make the picture.')
+            // A phone only opens its share sheet soon after a press, and a
+            // slow save can use that up. The hours are in by now.
+            if (e?.name === 'NotAllowedError') say('Press Share as a picture again.')
+            else if (e?.name !== 'AbortError') fail('Could not make the picture.')
         } finally {
             setBusy('')
         }
@@ -93,10 +109,15 @@ export default function ShareWeekButton({
                     disabled={disabled || !!busy}
                     className={`${primaryButton()} whitespace-nowrap`}
                 >
-                    {busy === 'image' ? 'Making it...' : 'Share as a picture'}
+                    {busy === 'image' ? 'Making it...' : busy === 'saving' ? 'Saving hours...' : 'Share as a picture'}
                 </button>
                 <PdfButton
-                    make={() => { setFailed(null); return weekPdf(build(), restaurantName, weekStart) }}
+                    make={async () => {
+                        setFailed(null)
+                        const table = await build()
+                        if (!table) return fail(REFUSED)
+                        return weekPdf(table, restaurantName, weekStart)
+                    }}
                     onError={() => fail('Could not make the PDF.')}
                     disabled={disabled}
                     className={secondaryButton}

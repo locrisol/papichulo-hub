@@ -825,15 +825,18 @@ describe('somebody from another restaurant', () => {
         expect(body).toContain("'id', t.id, 'employee_id', t.employee_id, 'person_name', t.person_name, 'work_date', t.work_date,")
     })
 
-    // The newest migration that carries my_badges is what live runs. 016 (the
-    // monthly report) copied it again, from 014's.
+    // The newest migration that carries my_badges is what live runs. 020 (the
+    // holiday hours) copied it again, from 016's.
     it('is the same badge function in the newest migration as in schema.sql', () => {
-        const migration = readFileSync('supabase/migrations/016_monthly_reports.sql', 'utf8')
+        const migration = readFileSync('supabase/migrations/020_holiday_hours_by_week.sql', 'utf8')
         const take = text => {
             const at = text.indexOf('create or replace function public.my_badges(restaurant uuid) returns jsonb')
             return text.slice(at, text.indexOf('end $$;', at))
         }
         expect(take(migration)).toBe(take(schema))
+        // The old holiday column is to be dropped, and a function still
+        // naming it would stop working that day.
+        expect(take(schema)).not.toContain('a.hours')
     })
 })
 

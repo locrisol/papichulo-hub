@@ -15,7 +15,7 @@ import Notice from '@/components/ui/Notice'
 import {
     ABSENCE_KINDS, kindOf, kindLabel, takesHours, sortAbsences, absenceRange,
     absenceDays, absenceProblem, overlappingAbsence, holidayHoursFor, holidayHoursProblem,
-    weeksOfHoliday, weeksLeftWithoutHoliday, removedHoursWords,
+    weeksOfHoliday, weeksLeftWithoutHoliday, removedHoursWords, sharedHolidayWeek,
 } from '@/lib/absences'
 import { saveHolidayHours } from '@/lib/holidayHours'
 import { shiftsHit, asCleared, isPartDay, partWords, partBackwards } from '@/lib/timeOff'
@@ -75,7 +75,7 @@ function formFrom(absence) {
 }
 
 export default function TimeOffDialog({
-    employees, initialEmployeeId, initialDate, initialAbsence, restaurantId, userId, onClose, onChanged,
+    employees, initialEmployeeId, initialDate, initialAbsence, restaurantId, userId, onClose, onChanged, beforeRead,
 }) {
     const confirm = useConfirm()
     const [employeeId, setEmployeeId] = useState(
@@ -98,6 +98,9 @@ export default function TimeOffDialog({
     // taking shifts off on a correction would be a surprise.
     const [rosteredShifts, setRosteredShifts] = useState([])
     const [error, setError] = useState('')
+    // What has to finish before anything is read: the roster's own save of
+    // holiday hours, when this is opened straight from one of its boxes.
+    const waitFirst = useRef(beforeRead)
 
     // The whole of one person's, fetched here rather than handed in.
     //
@@ -108,7 +111,7 @@ export default function TimeOffDialog({
     useEffect(() => {
         if (!employeeId) return
         let live = true
-        readTimeOff(employeeId).then(read => {
+        Promise.resolve(waitFirst.current?.()).then(() => readTimeOff(employeeId)).then(read => {
             if (!live) return
             if (read.error) setError(friendlyError(read.error))
             setLoaded(read)
@@ -133,16 +136,48 @@ export default function TimeOffDialog({
         return () => { live = false }
     }, [employeeId, form.startsOn, form.endsOn, editing])
 
+    // Who is picked now, for a reading that comes back after the box has
+    // moved on to somebody else.
+    const picked = useRef(employeeId)
+    useEffect(() => { picked.current = employeeId }, [employeeId])
+
     // Whoever was picked before is not this one, so their reading is ignored.
     const current = loaded?.employeeId === employeeId ? loaded : null
-    const absences = loaded?.absences || []
+    const absences = current?.absences || []
     const rows = current?.rows || null
     const mine = sortAbsences(absences)
     const person = employees?.find(e => e.id === employeeId)
 
+    // A reading that fails leaves what was read before on the screen, so a
+    // second press still has something to compare what is typed with.
     async function reload() {
-        setLoaded(await readTimeOff(employeeId))
+        await waitFirst.current?.()
+        const read = await readTimeOff(employeeId)
         onChanged?.()
+        if (picked.current !== employeeId) return
+        if (read.failed) {
+            setError(was => [was, friendlyError(read.failed)].filter(Boolean).join(' '))
+        }
+        setLoaded(was => (read.failed && was?.employeeId === employeeId ? was : read))
+    }
+
+    // What has just been written, put into what was read. If reading again
+    // fails, a delete or a change of dates still knows what there is.
+    function took({ row, gone, weeks = [] }) {
+        setLoaded(was => {
+            if (was?.employeeId !== employeeId) return was
+            const others = was.absences.filter(a => a.id !== gone && a.id !== row?.id)
+            const written = new Set(weeks.map(w => w.weekStart))
+            return {
+                ...was,
+                absences: row ? [...others, row] : others,
+                rows: was.rows && [
+                    ...was.rows.filter(r => !written.has(r.week_start)),
+                    ...weeks.filter(w => w.hours !== '')
+                        .map(w => ({ employee_id: employeeId, week_start: w.weekStart, hours: Number(w.hours) })),
+                ],
+            }
+        })
     }
 
     const change = (field, value) => setForm(f => ({ ...f, [field]: value }))
@@ -187,7 +222,15 @@ export default function TimeOffDialog({
     const same = values.every(v => v === values[0])
     const each = same ? values[0] ?? '' : ''
 
-    const problem = dateProblem || hoursProblem || values.map(holidayHoursProblem).find(Boolean) || null
+    // With the hours unread there is no saying which a change would leave
+    // behind, so the days and the kind of a holiday stay as they are.
+    const unreadProblem = current && !rows && editing && takesHours(editing.kind) && approved
+        && (form.kind !== editing.kind || form.startsOn !== editing.starts_on
+            || (form.endsOn || form.startsOn) !== (editing.ends_on || editing.starts_on))
+        ? 'The holiday hours could not be read, so the kind and the days cannot change. Close this and open it again.'
+        : null
+
+    const problem = unreadProblem || dateProblem || hoursProblem || values.map(holidayHoursProblem).find(Boolean) || null
     // Saving before the hours are read would leave them out, and skip the
     // question about the ones a change takes away.
     const waiting = !current && (takesHours(form.kind) || takesHours(editing?.kind || 'day_off'))
@@ -221,23 +264,31 @@ export default function TimeOffDialog({
             .filter(w => !inBoxes.has(w) && kept(w) !== null)
     }
 
-    // The figures under a holiday in the list, as the weeks have them.
+    // The figures under a holiday in the list, as the weeks have them. Weeks
+    // that differ get a line each.
     function holidayWords(absence) {
         if (!rows || !takesHours(absence.kind) || absence.status !== 'approved') return null
         if (!sane(absence.starts_on, absence.ends_on)) return null
         const figures = weeksOfHoliday(absence.starts_on, absence.ends_on)
             .map(w => ({ weekStart: w.weekStart, hours: holidayHoursFor(rows, absence.employee_id, w.weekStart) }))
         if (figures.every(f => f.hours === null)) return 'No hours yet'
-        if (figures.every(f => f.hours === figures[0].hours)) {
+        const shared = f => sharedHolidayWeek(absences, absence.employee_id, f.weekStart, absence.id)
+        const both = figures.some(shared)
+        if (both && figures.length === 1) {
+            return `${figures[0].hours.toFixed(2)} hours for the week, shared with another holiday`
+        }
+        if (!both && figures.every(f => f.hours === figures[0].hours)) {
             return `${figures[0].hours.toFixed(2)} hours${figures.length > 1 ? ' each week' : ''}`
         }
         return figures
-            .map(f => `week of ${shortDate(f.weekStart)}: ${f.hours === null ? 'no hours yet' : f.hours.toFixed(2)}`)
-            .join(', ')
-            .replace(/^w/, 'W')
+            .map(f => `Week of ${shortDate(f.weekStart)}: ${f.hours === null ? 'no hours yet' : `${f.hours.toFixed(2)} hours`}`
+                + (shared(f) ? ', shared with another holiday' : ''))
+            .join('\n')
     }
 
     const weekWords = weekStart => `${dayLabel(weekStart)} to ${dayLabel(addDays(weekStart, 6))}`
+    const sharedWeek = weekStart => sharedHolidayWeek(absences, employeeId, weekStart, editing?.id)
+    const sharedHint = 'Shared with another holiday: one figure for the whole week.'
 
     function startAgain() {
         setTyped({})
@@ -255,6 +306,7 @@ export default function TimeOffDialog({
     })
 
     function openNew() {
+        setError('')
         setEditing(null)
         setForm(EMPTY)
         startAgain()
@@ -269,6 +321,7 @@ export default function TimeOffDialog({
     // as well, because a form that quietly swapped from adding to changing is
     // the other half of the same confusion.
     function openEdit(absence) {
+        setError('')
         setEditing(absence)
         setEmployeeId(absence.employee_id)
         formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -371,6 +424,7 @@ export default function TimeOffDialog({
         }
 
         setSaving(false)
+        took({ row: saved || { ...editing, ...toRow() }, weeks: hoursErr ? [] : writes })
 
         // The form then holds the row it just wrote, as if Edit had been
         // pressed on it. Left as a new one, with the button to free the day
@@ -380,7 +434,12 @@ export default function TimeOffDialog({
             setEditing(saved || { ...editing, ...toRow() })
             // Once the row holds the new dates, the weeks it dropped can no
             // longer be worked out from it, so they are remembered.
-            if (hoursErr) setPending(cleared)
+            // And every box is set down as it reads, since a week filled in from
+            // the others would now count as one that was already there.
+            if (hoursErr) {
+                setPending(cleared)
+                setTyped(was => ({ ...was, ...onScreen() }))
+            }
             setError(failures.join(' '))
             reload()
             return
@@ -391,13 +450,18 @@ export default function TimeOffDialog({
     }
 
     async function remove(absence) {
+        // Deleted without seeing them, its hours would go on being paid with no
+        // holiday to show for them.
+        const counts = takesHours(absence.kind) && (!absence.status || absence.status === 'approved')
+        if (counts && !rows) {
+            setError('The holiday hours could not be read, so this holiday cannot be deleted. Close this and open it again.')
+            return
+        }
         const gone = rows
             ? weeksLeftWithoutHoliday(absences, absence)
                 .filter(w => holidayHoursFor(rows, absence.employee_id, w) !== null)
             : []
-        const hoursWords = !rows && takesHours(absence.kind)
-            ? 'The holiday hours could not be read, so any stay as they are.'
-            : removedHoursWords(rows, absence.employee_id, gone)
+        const hoursWords = removedHoursWords(rows, absence.employee_id, gone)
 
         const ok = await confirm({
             title: 'Delete this time off?',
@@ -408,9 +472,11 @@ export default function TimeOffDialog({
         })
         if (!ok) return
 
+        setSaving(true)
         const { error: err } = await supabase.from('absences').delete().eq('id', absence.id)
-        if (err) { setError(friendlyError(err)); return }
+        if (err) { setSaving(false); setError(friendlyError(err)); return }
         if (editing?.id === absence.id) openNew()
+        took({ gone: absence.id })
 
         if (gone.length > 0) {
             const hoursErr = await saveHolidayHours({
@@ -421,8 +487,11 @@ export default function TimeOffDialog({
             if (hoursErr) {
                 setError('The time off is deleted, but its holiday hours are still saved. '
                     + `Remove them in the roster's Holiday column. ${friendlyError(hoursErr)}`)
+            } else {
+                took({ gone: absence.id, weeks: gone.map(weekStart => ({ weekStart, hours: '' })) })
             }
         }
+        setSaving(false)
         reload()
     }
 
@@ -431,7 +500,8 @@ export default function TimeOffDialog({
             <ModalSection title="Who">
                 <select
                     value={employeeId}
-                    onChange={e => { setEmployeeId(e.target.value); setEditing(null); startAgain() }}
+                    onChange={e => { setEmployeeId(e.target.value); setEditing(null); setError(''); startAgain() }}
+                    disabled={saving}
                     className={fieldClass}
                 >
                     {(employees || []).map(e => (
@@ -532,7 +602,7 @@ export default function TimeOffDialog({
                             rostered week and a paid week are different numbers
                             and will stay different until the till can say what
                             somebody actually worked. */}
-                        {takesHours(form.kind) && (
+                        {(takesHours(form.kind) || (current?.failed && editing && takesHours(editing.kind))) && (
                             <div className="sm:col-span-3">
                                 {!approved ? (
                                     <p className={hintClass}>Hours can be typed once the holiday is approved.</p>
@@ -566,6 +636,7 @@ export default function TimeOffDialog({
                                                 placeholder="0.00"
                                             />
                                         </div>
+                                        {sharedWeek(weeks[0].weekStart) && <p className={hintClass}>{sharedHint}</p>}
                                     </>
                                 ) : (
                                     <>
@@ -586,6 +657,9 @@ export default function TimeOffDialog({
                                                         <span className="block text-xs text-muted">
                                                             {w.days} {w.days === 1 ? 'day' : 'days'} off
                                                         </span>
+                                                        {sharedWeek(w.weekStart) && (
+                                                            <span className="block text-xs text-muted">{sharedHint}</span>
+                                                        )}
                                                     </label>
                                                     <div className="w-24 flex-shrink-0">
                                                         <input
@@ -676,7 +750,7 @@ export default function TimeOffDialog({
                             </button>
                         )}
                         {editing && (
-                            <button type="button" onClick={openNew} className={secondaryButton}>
+                            <button type="button" onClick={openNew} disabled={saving} className={secondaryButton}>
                                 Add a new one instead
                             </button>
                         )}
@@ -686,7 +760,9 @@ export default function TimeOffDialog({
             </div>
 
             <ModalSection title={person ? `${person.full_name}'s time off` : 'Time off'}>
-                {mine.length === 0 ? (
+                {!current ? (
+                    <p className="text-sm text-muted">Reading...</p>
+                ) : mine.length === 0 ? (
                     <p className="text-sm text-muted italic">Nothing recorded.</p>
                 ) : (
                     <div className="divide-y divide-border">
@@ -720,7 +796,7 @@ export default function TimeOffDialog({
                                             {absence.note ? ` · ${absence.note}` : ''}
                                         </span>
                                         {paid && (
-                                            <span className={`block text-xs font-semibold ${paid === 'No hours yet' ? 'text-accent-ink' : 'text-gray-700'}`}>
+                                            <span className={`block text-xs font-semibold whitespace-pre-line ${paid === 'No hours yet' ? 'text-accent-ink' : 'text-gray-700'}`}>
                                                 {paid}
                                             </span>
                                         )}
@@ -734,6 +810,7 @@ export default function TimeOffDialog({
                                         <button
                                             type="button"
                                             onClick={() => openEdit(absence)}
+                                            disabled={saving}
                                             className={rowButton('edit')}
                                         >
                                             Edit
@@ -741,6 +818,7 @@ export default function TimeOffDialog({
                                         <button
                                             type="button"
                                             onClick={() => remove(absence)}
+                                            disabled={saving}
                                             className={rowButton('danger')}
                                         >
                                             Delete

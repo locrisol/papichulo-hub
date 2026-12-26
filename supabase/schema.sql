@@ -4668,7 +4668,7 @@ begin
                 'absences', coalesce((
                     select jsonb_agg(jsonb_build_object(
                         'employee_id', a.employee_id, 'kind', a.kind, 'starts_on', a.starts_on, 'ends_on', a.ends_on,
-                        'hours', a.hours, 'status', a.status, 'can_work_from', a.can_work_from, 'can_work_to', a.can_work_to))
+                        'status', a.status, 'can_work_from', a.can_work_from, 'can_work_to', a.can_work_to))
                       from public.absences a
                      where a.restaurant_id = restaurant and a.starts_on <= last_week + 6 and a.ends_on >= last_week), '[]'::jsonb)),
             -- The pay period: where the fortnights fall, which recent weeks

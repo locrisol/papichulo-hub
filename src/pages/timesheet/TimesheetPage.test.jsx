@@ -28,13 +28,19 @@ const deleted = []
 const upserted = []
 // Set by the tests about what the screen does when the database refuses a
 // write.
-const broken = { update: false, delete: false, hours: false }
+const broken = { update: false, delete: false, slow: false, hoursRead: false }
 // What the confirm dialog was asked, and what it answers.
 const asked = []
 const answer = { yes: true }
 
 function chain(table) {
-    const result = Promise.resolve({ data: rows[table] || [], error: null })
+    // Read when it is asked for rather than when the question is put together,
+    // so a slow write that lands in between is seen.
+    const result = {
+        then: (...args) => Promise.resolve(table === 'holiday_hours' && broken.hoursRead
+            ? { data: null, error: { message: 'offline' } }
+            : { data: rows[table] || [], error: null }).then(...args),
+    }
     const self = {
         select: () => self,
         eq: () => self,
@@ -82,11 +88,15 @@ function chain(table) {
         }),
         // One row a person a week, written over what that week had.
         upsert: values => {
-            if (broken.hours) return Promise.resolve({ error: { message: 'refused' } })
             const same = (a, b) => a.employee_id === b.employee_id && a.week_start === b.week_start
-            rows[table] = [...(rows[table] || []).filter(r => !values.some(v => same(r, v))), ...values]
-            upserted.push(...values)
-            return Promise.resolve({ error: null })
+            const land = () => {
+                rows[table] = [...(rows[table] || []).filter(r => !values.some(v => same(r, v))), ...values]
+                upserted.push(...values)
+                return { error: null }
+            }
+            // A slow write lands after whatever is asked meanwhile.
+            if (!broken.slow) return Promise.resolve(land())
+            return new Promise(resolve => setTimeout(() => resolve(land()), 80))
         },
         delete: () => ({
             eq: (_, id) => {
@@ -148,7 +158,8 @@ beforeEach(() => {
     answer.yes = true
     broken.update = false
     broken.delete = false
-    broken.hours = false
+    broken.slow = false
+    broken.hoursRead = false
     upserted.length = 0
     rows.timesheet_entries = []
     rows.absences = []
@@ -951,7 +962,7 @@ describe('holiday hours, a week at a time', () => {
     it('saves from the day dialog and shows it at once', async () => {
         rows.absences = [holiday]
         await open()
-        expect(screen.getByText('no hours yet')).toBeInTheDocument()
+        expect(within(herRow()).getByText('no hours yet')).toBeInTheDocument()
 
         await userEvent.click(within(herRow()).getByText('Holiday'))
         await userEvent.type(screen.getByLabelText('Holiday hours this week'), '18')
@@ -959,6 +970,7 @@ describe('holiday hours, a week at a time', () => {
 
         await waitFor(() => expect(figures()[0]).toBe('18.00'))
         expect(screen.queryByText('no hours yet')).not.toBeInTheDocument()
+        await waitFor(() => expect(upserted).toHaveLength(1))
         expect(upserted).toEqual([{ restaurant_id: 'r1', employee_id: 'e1', week_start: WEEK, hours: 18 }])
     })
 
@@ -984,5 +996,45 @@ describe('holiday hours, a week at a time', () => {
 
         await waitFor(() => expect(deleted.map(d => d.table)).toEqual(['absences']))
         expect(asked[0].message).not.toContain('will be removed')
+    })
+})
+
+describe('holiday hours and deleting the holiday', () => {
+    const holiday = {
+        id: 'a1', restaurant_id: 'r1', employee_id: 'e1', kind: 'holiday', status: 'approved',
+        starts_on: WEEK, ends_on: WEEK,
+    }
+
+    async function open() {
+        render(<TimesheetPage />)
+        await waitFor(() => expect(boxes().length).toBeGreaterThan(0))
+    }
+
+    // Delete pressed straight from the box, while its figure is still on its way.
+    it('leaves no hours behind when deleted straight after typing them', async () => {
+        rows.absences = [holiday]
+        broken.slow = true
+        await open()
+
+        await userEvent.click(within(document.querySelector('tbody tr')).getByText('Holiday'))
+        await userEvent.type(screen.getByLabelText('Holiday hours this week'), '18')
+        await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }))
+
+        await waitFor(() => expect(deleted.map(d => d.table)).toContain('absences'))
+        await new Promise(resolve => setTimeout(resolve, 150))
+        expect(upserted).toHaveLength(1)
+        expect(rows.holiday_hours).toEqual([])
+    })
+
+    it('keeps a holiday whose hours cannot be read', async () => {
+        rows.absences = [holiday]
+        await open()
+        broken.hoursRead = true
+
+        await userEvent.click(screen.getByRole('button', { name: 'Delete this time off' }))
+
+        expect(await screen.findByText(/this holiday has not been deleted/)).toBeInTheDocument()
+        expect(deleted).toHaveLength(0)
+        expect(asked).toHaveLength(0)
     })
 })

@@ -86,6 +86,18 @@ export function absencesOn(absences, employeeId, date) {
     )
 }
 
+// Whether an approved holiday of theirs, other than the one named, has a day in
+// this week. The week's figure is then for both, and is said to be.
+export function sharedHolidayWeek(absences, employeeId, weekStart, exceptId) {
+    const weekEnd = addDays(weekStart, 6)
+    return (absences || []).some(a => a.id !== exceptId
+        && a.employee_id === employeeId
+        && a.kind === 'holiday'
+        && (!a.status || a.status === 'approved')
+        && a.starts_on <= weekEnd
+        && (a.ends_on || a.starts_on) >= weekStart)
+}
+
 // The one to draw, when only one can be drawn.
 export function absenceOn(absences, employeeId, date) {
     return absencesOn(absences, employeeId, date)[0] || null
@@ -184,49 +196,6 @@ export function holidayHoursProblem(value) {
     if (!Number.isFinite(hours)) return 'The hours have to be a number.'
     if (hours < 0 || hours > 168) return 'A week holds from 0 to 168 hours.'
     return ''
-}
-
-// The holiday hours falling inside one week.
-//
-// A holiday carries the hours it came to as one number off the payslip, and a
-// fortnight off is one row rather than fourteen. So a week that only holds part
-// of it gets its share: the hours spread evenly across the days and only the
-// days inside the week counted.
-//
-// Even, rather than matched to what they would have been rostered. What they
-// would have been rostered is not a fact, it is a guess about a week nobody
-// built, and two weeks either side of a holiday would then quietly disagree
-// about how much of it each one owned. Split evenly, the pieces always add back
-// up to the number on the payslip.
-//
-// **Approved holidays only**, the same two lines as the copy in the payroll
-// mail's function. It used to skip only a declined one, so a manager who typed
-// hours onto a holiday before answering it had them counted on the timesheet
-// and in the PDF, and not in the mail the PDF went out with. A request nobody
-// has answered is not time off yet, which is what absencesOn says above.
-export function holidayHoursInWeek(absences, employeeId, weekDates) {
-    const dates = weekDates || []
-    let total = 0
-
-    for (const absence of absences || []) {
-        if (absence.employee_id !== employeeId) continue
-        if (absence.kind !== 'holiday') continue
-        if (absence.status && absence.status !== 'approved') continue
-        if (absence.hours == null) continue
-
-        const hours = Number(absence.hours)
-        if (isNaN(hours)) continue
-
-        const days = absenceDays(absence)
-        if (days === 0) continue
-
-        const inWeek = dates.filter(d => coversDate(absence, d)).length
-        total += (hours / days) * inWeek
-    }
-
-    // Two decimals, the same as every other hour figure, and rounded once at
-    // the end rather than per absence.
-    return Math.round(total * 100) / 100
 }
 
 // What one person's holiday pays in one week, or null when nobody has entered

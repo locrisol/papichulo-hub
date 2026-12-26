@@ -1,3 +1,4 @@
+import { weekStartOf } from '@/lib/dates'
 import { describe, it, expect } from 'vitest'
 import {
     shareName, weekTable, sheetLayout, wrapLines,
@@ -639,10 +640,8 @@ describe('deliveries and the standing note', () => {
 
 // The holiday column, which is only there in a week that needs one.
 describe('holiday hours on a shared week', () => {
-    const holiday = employeeId => ([{
-        id: 'a1', employee_id: employeeId, kind: 'holiday', hours: 20,
-        starts_on: DATES[1], ends_on: DATES[5], status: 'approved',
-    }])
+    // The figure of the week the sheet is for, whatever days are marked.
+    const paid = (employee_id, hours = 20) => [{ employee_id, week_start: weekStartOf(DATES[0]), hours }]
 
     it('is not there at all in an ordinary week', () => {
         const table = build()
@@ -652,13 +651,13 @@ describe('holiday hours on a shared week', () => {
     })
 
     it('appears when somebody has some', () => {
-        const table = build({ absences: holiday('e1') })
+        const table = build({ holidayRows: paid('e1') })
         expect(table.anyHoliday).toBe(true)
         expect(sheetLayout(table).holidayCol).toBeGreaterThan(0)
     })
 
     it('puts the hours against the right person and nobody else', () => {
-        const table = build({ absences: holiday('e1') })
+        const table = build({ holidayRows: paid('e1') })
         expect(table.people.find(p => p.name === 'Ana').holiday).toBe('20.00')
         expect(table.people.find(p => p.name === 'Bea').holiday).toBe('')
     })
@@ -667,11 +666,22 @@ describe('holiday hours on a shared week', () => {
     // sheet, or a week with holiday in it would be wider than one without.
     it('takes its width out of the days', () => {
         const plain = sheetLayout(build())
-        const withHoliday = sheetLayout(build({ absences: holiday('e1') }))
+        const withHoliday = sheetLayout(build({ holidayRows: paid('e1') }))
         expect(withHoliday.width).toBe(plain.width)
         expect(withHoliday.dayCol).toBeLessThan(plain.dayCol)
     })
 
+    // Days marked say who is away, not what the week pays.
+    it('takes nothing off the days marked, and needs none marked', () => {
+        const away = [{ id: 'a1', employee_id: 'e1', kind: 'holiday', starts_on: DATES[1], ends_on: DATES[5], status: 'approved' }]
+        expect(build({ absences: away }).anyHoliday).toBe(false)
+    })
+
+    it('has no column for a week of noughts, or for another week’s hours', () => {
+        expect(build({ holidayRows: paid('e1', 0) }).anyHoliday).toBe(false)
+        const other = [{ employee_id: 'e1', week_start: '2030-01-06', hours: 20 }]
+        expect(build({ holidayRows: other }).anyHoliday).toBe(false)
+    })
 })
 
 describe('what is on reaches the shared week', () => {

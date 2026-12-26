@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useRef } from 'react'
 import { fullDate, dayLabel, weekStartOf, addDays } from '@/lib/dates'
 import { fmtHours } from '@/lib/roster'
 import { shortClock, maskTime, settleTime } from '@/lib/clock'
 import { statesFor, kindOf, cellColour, spansToDraw, cameFromTill, GUEST_LABEL } from '@/lib/timesheet'
-import { kindLabel as absenceLabel, takesHours, kindOf as absenceKind, holidayHoursProblem } from '@/lib/absences'
-import { numberField } from '@/lib/numberInput'
+import { kindLabel as absenceLabel, takesHours, kindOf as absenceKind } from '@/lib/absences'
+import { cleanNumberInput } from '@/lib/numberInput'
+import useHoursBox from '@/components/ui/useHoursBox'
 import { BANK_HOLIDAY_INK } from '@/lib/bankHolidays'
 import Modal from '@/components/ui/Modal'
 import AutoTextarea from '@/components/ui/AutoTextarea'
@@ -22,7 +23,19 @@ import {
 export default function DayEditModal({
     person, cell, canEdit = true, onClose, onType, onSettle, onState, onClear, onAdd, onHours, onNote,
 }) {
+    const hoursBox = useRef(null)
+
     if (!person || !cell) return null
+
+    // A figure that cannot be saved keeps the dialog open, with the reason
+    // under it, rather than closing and leaving nothing behind.
+    function close() {
+        if (hoursBox.current?.getAttribute('aria-invalid') === 'true') {
+            hoursBox.current.focus()
+            return
+        }
+        onClose()
+    }
 
     // A shift somebody emptied has no boxes here either (see spansToDraw), but
     // its comment still goes to the accountant, so it keeps a box of its own.
@@ -30,7 +43,7 @@ export default function DayEditModal({
     const emptied = cell.entries.filter(e => !spans.includes(e))
 
     return (
-        <Modal title={person.full_name} onClose={onClose} width="max-w-sm">
+        <Modal title={person.full_name} onClose={close} width="max-w-sm">
             <div className="px-6 py-4">
                 <p className="text-sm font-semibold text-gray-900 mb-1">{fullDate(cell.date)}</p>
 
@@ -69,10 +82,10 @@ export default function DayEditModal({
                         </div>
 
                         {takesHours(cell.absence.kind) && (
-                            // Keyed so it takes the saved figure again once
-                            // that changes, and never holds another week's.
+                            // Keyed so it never holds another day's typing.
                             <HolidayWeek
-                                key={`${person.id}|${cell.date}|${cell.holidayWeek}`}
+                                key={`${person.id}|${cell.date}`}
+                                inputRef={hoursBox}
                                 date={cell.date}
                                 hours={cell.holidayWeek}
                                 canEdit={canEdit}
@@ -203,7 +216,7 @@ export default function DayEditModal({
             </div>
 
             <div className={modalFooter}>
-                <button type="button" onClick={onClose} className={secondaryButton}>Done</button>
+                <button type="button" onClick={close} className={secondaryButton}>Done</button>
             </div>
         </Modal>
     )
@@ -211,18 +224,12 @@ export default function DayEditModal({
 
 // What this day's week pays in holiday. The week's figure and only that
 // week's, saved when the box is left like a time and a comment are.
-function HolidayWeek({ date, hours, canEdit, onSave }) {
-    const saved = hours === null ? '' : String(hours)
-    const [typed, setTyped] = useState(saved)
-    const problem = holidayHoursProblem(typed)
+function HolidayWeek({ date, hours, canEdit, onSave, inputRef }) {
+    // Saved when the box is left, and also when the dialog closes on it: a
+    // time typed here stays on the screen behind, and this box has nowhere
+    // behind it to stay.
+    const box = useHoursBox(hours, onSave)
     const weekStart = weekStartOf(date)
-
-    async function leave() {
-        const same = typed === '' ? saved === '' : saved !== '' && Number(typed) === hours
-        if (problem || same) return
-        // Refused: the box goes back to what is kept.
-        if ((await onSave(typed)) === false) setTyped(saved)
-    }
 
     return (
         <div>
@@ -231,13 +238,20 @@ function HolidayWeek({ date, hours, canEdit, onSave }) {
             </label>
             <input
                 id="holiday-hours"
-                {...numberField({ value: typed, onChange: setTyped, decimals: 2 })}
-                onBlur={leave}
+                ref={inputRef}
+                type="text"
+                inputMode="decimal"
+                value={box.value}
+                onFocus={e => e.target.select()}
+                onChange={e => box.change(cleanNumberInput(e.target.value, { decimals: 2 }))}
+                onBlur={box.commit}
                 disabled={!canEdit}
+                aria-invalid={Boolean(box.problem)}
                 placeholder="Not entered yet"
-                className={typed === '' ? askField : fieldClass}
+                className={box.value === '' ? askField : fieldClass}
             />
-            {problem && <p className={fieldError}>{problem}</p>}
+            {box.problem && <p className={fieldError}>{box.problem}</p>}
+            {box.failed && !box.problem && <p className={fieldError}>Not saved</p>}
             <p className={hintClass}>
                 {dayLabel(weekStart)} to {dayLabel(addDays(weekStart, 6))}, the whole week.
                 Copy it from the payslip.

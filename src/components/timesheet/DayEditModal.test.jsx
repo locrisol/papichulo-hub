@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
+import { useState } from 'react'
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import DayEditModal from '@/components/timesheet/DayEditModal'
 
@@ -119,5 +120,87 @@ describe('the holiday hours of the week', () => {
         await userEvent.type(box, '30')
         await userEvent.tab()
         await waitFor(() => expect(box).toHaveValue('8'))
+    })
+})
+
+// Closing is not leaving the box: Escape takes the dialog away from under it.
+describe('closing on a figure in the hours box', () => {
+    const absence = {
+        id: 'a1', employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: DAY, ends_on: DAY,
+    }
+    const cellWith = holidayWeek => ({
+        date: DAY, entries: [], rostered: [], absence, bankHoliday: null, hours: 0, holidayWeek,
+    })
+    const box = () => screen.getByLabelText('Holiday hours this week')
+
+    function hosted(onHours = vi.fn(() => Promise.resolve(true))) {
+        const onClose = vi.fn()
+        function Host() {
+            const [open, setOpen] = useState(true)
+            return open && (
+                <DayEditModal
+                    person={alfredo} cell={cellWith(null)} onHours={onHours}
+                    onClose={() => { onClose(); setOpen(false) }}
+                />
+            )
+        }
+        render(<Host />)
+        return { onHours, onClose }
+    }
+
+    it('saves it on Escape', async () => {
+        const { onHours, onClose } = hosted()
+        await userEvent.type(box(), '18{Escape}')
+        expect(onClose).toHaveBeenCalled()
+        expect(onHours).toHaveBeenCalledTimes(1)
+        expect(onHours).toHaveBeenCalledWith('18')
+    })
+
+    it.each(['Done', 'Close'])('saves it once on %s', async name => {
+        const { onHours } = hosted()
+        await userEvent.type(box(), '18')
+        await userEvent.click(screen.getByRole('button', { name }))
+        expect(onHours).toHaveBeenCalledTimes(1)
+    })
+
+    it.each(['Escape', 'Done', 'Close', 'backdrop'])('stays open over a wrong figure, on %s', async how => {
+        const { onHours, onClose } = hosted()
+        await userEvent.type(box(), '200')
+        if (how === 'Escape') await userEvent.keyboard('{Escape}')
+        else if (how === 'backdrop') await userEvent.click(screen.getByRole('dialog').parentElement)
+        else await userEvent.click(screen.getByRole('button', { name: how }))
+        expect(onClose).not.toHaveBeenCalled()
+        expect(onHours).not.toHaveBeenCalled()
+        expect(screen.getByText('A week holds from 0 to 168 hours.')).toBeInTheDocument()
+    })
+
+    it.each([true, false])('keeps a second figure typed while the first saves, answered %s', async answer => {
+        let finish
+        const onHours = vi.fn(() => new Promise(resolve => { finish = resolve }))
+        const view = render(<DayEditModal person={alfredo} cell={cellWith(8)} onClose={vi.fn()} onHours={onHours} />)
+        await userEvent.clear(box())
+        await userEvent.type(box(), '18')
+        await userEvent.tab()
+        await userEvent.clear(box())
+        await userEvent.type(box(), '25')
+        await act(async () => {
+            finish(answer)
+            view.rerender(<DayEditModal person={alfredo} cell={cellWith(answer ? 18 : 8)} onClose={vi.fn()} onHours={onHours} />)
+        })
+        expect(box()).toHaveValue('25')
+    })
+})
+
+describe('a figure that was refused', () => {
+    it('says it was not saved, under the box', async () => {
+        const absence = {
+            id: 'a1', employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: DAY, ends_on: DAY,
+        }
+        const cell = { date: DAY, entries: [], rostered: [], absence, bankHoliday: null, hours: 0, holidayWeek: 8 }
+        render(<DayEditModal person={alfredo} cell={cell} onClose={vi.fn()} onHours={() => Promise.resolve(false)} />)
+        await userEvent.clear(screen.getByLabelText('Holiday hours this week'))
+        await userEvent.type(screen.getByLabelText('Holiday hours this week'), '30')
+        await userEvent.tab()
+        expect(await screen.findByText('Not saved')).toBeInTheDocument()
     })
 })

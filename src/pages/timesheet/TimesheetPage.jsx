@@ -159,6 +159,8 @@ export default function TimesheetPage() {
     const [workingOn, setWorkingOn] = useState(null)
     const [absences, setAbsences] = useState([])
     const [holidayRows, setHolidayRows] = useState([])
+    // The last save of holiday hours, done or on its way.
+    const hoursSaving = useRef(Promise.resolve())
     const [shifts, setShifts] = useState([])
     // Whether the till's report covering this week has been read in. It decides
     // one thing: a rostered shift with nothing against it is a question on a
@@ -611,6 +613,8 @@ export default function TimesheetPage() {
     // always kept them: somebody filling in Friday afternoon is recording that
     // she was off sick, not asking for leave.
     async function setState(person, cell, key) {
+        // A figure the hours box has just sent is let land first.
+        await hoursSaving.current
         const state = STATE_KEYS.find(s => s.key === key)
         if (!state) return
         setError('')
@@ -705,6 +709,8 @@ export default function TimesheetPage() {
     async function clear(person, cell) {
         setError('')
 
+        await hoursSaving.current
+
         if (cell.absence) {
             // A holiday takes with it the hours of any week it leaves with no
             // holiday in it. Both reads are of everything this person has, not
@@ -720,13 +726,16 @@ export default function TimesheetPage() {
                         .eq('employee_id', person.id)
                         .in('week_start', weeks),
                 ])
+                // Deleted without seeing them, its hours would go on being
+                // paid with no holiday to show for them.
                 if (off.error || paid.error) {
-                    hoursWords = 'The holiday hours could not be read, so any stay as they are.'
-                } else {
-                    gone = weeksLeftWithoutHoliday(off.data, cell.absence)
-                        .filter(w => holidayHoursFor(paid.data, person.id, w) !== null)
-                    hoursWords = removedHoursWords(paid.data, person.id, gone)
+                    finish(null, 'The holiday hours could not be read, so this holiday has not been deleted. Try again. '
+                        + friendlyError(off.error || paid.error))
+                    return
                 }
+                gone = weeksLeftWithoutHoliday(off.data, cell.absence)
+                    .filter(w => holidayHoursFor(paid.data, person.id, w) !== null)
+                hoursWords = removedHoursWords(paid.data, person.id, gone)
             }
 
             const ok = await confirm({
@@ -784,7 +793,16 @@ export default function TimesheetPage() {
     // What somebody's holiday pays in the week on screen, typed in the day's
     // own dialog. An emptied box takes the week's figure away. Says whether it
     // was kept, so the box can go back if it was not.
-    async function setHolidayHours(person, value) {
+    // One after another, and the latest held on to: Delete pressed straight
+    // after typing has to wait for the figure the box sent on being left, or
+    // the hours land after the holiday has gone.
+    function setHolidayHours(person, value) {
+        const run = hoursSaving.current.then(() => writeHolidayHours(person, value))
+        hoursSaving.current = run.catch(() => {})
+        return run
+    }
+
+    async function writeHolidayHours(person, value) {
         setSaving(true)
         const failed = await saveHolidayHours({
             restaurantId,

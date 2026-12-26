@@ -379,7 +379,7 @@ export const modalFooter =
 export function rowButton(tone = 'plain') {
     const base =
         'px-3 py-1.5 rounded-lg border bg-white text-xs font-semibold shadow-sm '
-        + 'whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent '
+        + 'whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 '
 
     return base + ({
         plain: 'border-gray-300 text-gray-700 hover:bg-gray-50 hover:border-gray-400',

@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { makeQuery } from '@/test/helpers'
+import { makeQuery, heldQuery } from '@/test/helpers'
 
 // A manager typing in somebody's time off, and freeing the days it lands on.
 // It used to take the shifts off first and then write the time off that
@@ -27,6 +27,10 @@ let cleared
 let asked
 let hoursReadFails
 let hoursWriteFails
+// Set to keep a write, or a reading, on its way until the test lets it go.
+let holdInsert
+let holdReads
+let failHoursDelete
 vi.mock('@/lib/supabase', () => ({
     supabase: {
         from: table => {
@@ -34,6 +38,15 @@ vi.mock('@/lib/supabase', () => ({
             const query = makeQuery(table === 'holiday_hours' && hoursReadFails
                 ? { data: null, error: { message: 'offline' } }
                 : { data, error: null })
+            if (table === 'absences' && holdReads) {
+                const usual = query.select
+                query.select = vi.fn((...args) => {
+                    if (!holdReads) return usual(...args)
+                    const held = heldQuery({ data: off, error: null })
+                    holdReads.push(held.release)
+                    return held.chain
+                })
+            }
             query.upsert = vi.fn(rows => {
                 calls.push(`${table} upsert`)
                 written.push(...rows)
@@ -42,18 +55,31 @@ vi.mock('@/lib/supabase', () => ({
             // The row as the database hands it back, for a save that asks.
             query.insert = vi.fn(row => {
                 calls.push(`${table} insert`)
+                if (holdInsert) {
+                    const held = heldQuery({ data: { id: 'a1', ...row }, error: null })
+                    holdInsert.push(held.release)
+                    return held.chain
+                }
                 return makeQuery(insertFails
                     ? { data: null, error: { message: 'refused' } }
                     : { data: { id: 'a1', ...row }, error: null })
             })
             query.update = vi.fn(() => {
                 calls.push(`${table} update`)
+                if (holdInsert) {
+                    const held = heldQuery({ data: null, error: null })
+                    holdInsert.push(held.release)
+                    return held.chain
+                }
                 return makeQuery({ data: null, error: null })
             })
             query.delete = vi.fn(() => {
                 calls.push(`${table} delete`)
                 if (deleteFails) return makeQuery({ data: null, error: { message: 'offline' } })
-                const gone = makeQuery({ data: null, error: null })
+                const gone = makeQuery({
+                    data: null,
+                    error: table === 'holiday_hours' && failHoursDelete ? { message: 'offline' } : null,
+                })
                 if (table === 'holiday_hours') gone.in = vi.fn((_, weeks) => { cleared.push(...weeks); return gone })
                 return gone
             })
@@ -67,6 +93,9 @@ vi.mock('@/context/confirm', () => ({
 
 const { default: TimeOffDialog } = await import('./TimeOffDialog')
 
+// The dialog brings its form into view, which jsdom has no notion of.
+Element.prototype.scrollIntoView = () => {}
+
 beforeEach(() => {
     calls = []
     insertFails = false
@@ -78,6 +107,9 @@ beforeEach(() => {
     asked = []
     hoursReadFails = false
     hoursWriteFails = false
+    holdInsert = null
+    holdReads = null
+    failHoursDelete = false
 })
 
 async function freeHerMonday() {
@@ -288,15 +320,151 @@ describe('the hours of a holiday', () => {
         expect(screen.queryByLabelText('Hours each week')).not.toBeInTheDocument()
     })
 
-    it('writes and removes no hours it could not read', async () => {
+    it('leaves the days and kind of a holiday alone while its hours are unread', async () => {
         off = [holiday]
         hoursReadFails = true
         const form = open(holiday)
-        expect(await screen.findByText(/holiday hours could not be read/)).toBeInTheDocument()
+        expect(await screen.findByText(/holiday hours could not be read, so none are shown/)).toBeInTheDocument()
         expect(screen.queryByLabelText('Hours each week')).not.toBeInTheDocument()
+
         form.to('2026-12-26')
+        expect(screen.getByText(/the kind and the days cannot change/)).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+
+        form.to('2027-01-09')
+        fireEvent.change(screen.getByPlaceholderText('Optional note'), { target: { value: 'Home' } })
         save()
         await waitFor(() => expect(calls).toEqual(['absences update']))
+    })
+
+    it('still says the hours are unread when the kind is changed away', async () => {
+        off = [holiday]
+        hoursReadFails = true
+        const { container } = render(
+            <TimeOffDialog employees={[ANA]} initialAbsence={holiday} restaurantId="r1" userId="u1" onClose={() => {}} />,
+        )
+        await screen.findByText(/holiday hours could not be read, so none are shown/)
+        fireEvent.change(container.querySelectorAll('select')[1], { target: { value: 'unpaid' } })
+        expect(screen.getByText(/holiday hours could not be read, so none are shown/)).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    })
+
+    it('will not delete a holiday whose hours it cannot see', async () => {
+        off = [holiday]
+        hoursReadFails = true
+        open()
+        fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
+        expect(await screen.findByText(/this holiday cannot be deleted/)).toBeInTheDocument()
+        expect(asked).toHaveLength(0)
+        expect(calls).toEqual([])
+    })
+
+    // The week added was filled in from the other one, never typed.
+    it('writes a filled in week on the second press when the first was refused', async () => {
+        const one = { ...holiday, ends_on: '2026-12-26' }
+        off = [one]
+        paid = [row('2026-12-20', 20)]
+        const form = open(one)
+        await screen.findByLabelText(/^Hours, /)
+        form.to('2027-01-02')
+        hoursWriteFails = true
+        save()
+        await screen.findByText(/^Saved, but the holiday hours were not/)
+        expect(screen.getByLabelText(second)).toHaveValue('20')
+
+        hoursWriteFails = false
+        written = []
+        save()
+        await waitFor(() => expect(written.map(w => [w.week_start, w.hours])).toEqual([['2026-12-27', 20]]))
+    })
+
+    it('keeps what was read when reading again fails, so a second press writes', async () => {
+        const form = open()
+        form.from('2026-12-22')
+        await userEvent.type(await screen.findByLabelText(/^Hours, /), '20')
+        hoursWriteFails = true
+        hoursReadFails = true
+        save()
+        await screen.findByText(/^Saved, but the holiday hours were not.*offline|offline/)
+        expect(screen.getByLabelText(/^Hours, /)).toHaveValue('20')
+
+        hoursWriteFails = false
+        written = []
+        save()
+        await waitFor(() => expect(written).toHaveLength(1))
+    })
+
+    const BEA = { id: 'e2', full_name: 'Bea' }
+    const two = () => render(
+        <TimeOffDialog employees={[ANA, BEA]} initialEmployeeId="e1" restaurantId="r1" userId="u1" onClose={() => {}} />,
+    )
+    const who = () => screen.getAllByRole('combobox')[0]
+
+    it('holds the person box while it is saving', async () => {
+        two()
+        fireEvent.change(document.querySelectorAll('input[type="date"]')[0], { target: { value: '2026-12-22' } })
+        await screen.findByLabelText(/^Hours, /)
+        holdInsert = []
+        save()
+        await waitFor(() => expect(who()).toBeDisabled())
+        holdInsert[0]()
+        await waitFor(() => expect(who()).toBeEnabled())
+    })
+
+    it('ignores a reading that comes back for somebody no longer picked', async () => {
+        two()
+        fireEvent.change(document.querySelectorAll('input[type="date"]')[0], { target: { value: '2026-12-22' } })
+        await screen.findByLabelText(/^Hours, /)
+        const held = []
+        holdReads = held
+        // What the held reading of Ana's will come back with.
+        off = [holiday]
+        save()
+        await waitFor(() => expect(held).toHaveLength(1))
+        holdReads = null
+        off = []
+        await waitFor(() => expect(who()).toBeEnabled())
+        fireEvent.change(who(), { target: { value: 'e2' } })
+        await screen.findByText('Nothing recorded.')
+
+        held[0]()
+        await new Promise(resolve => setTimeout(resolve, 20))
+        expect(screen.getByText('Nothing recorded.')).toBeInTheDocument()
+    })
+
+    it('says a week two holidays share is for both', async () => {
+        const early = { ...holiday, id: 'b1', starts_on: '2026-12-21', ends_on: '2026-12-22' }
+        const late = { ...holiday, id: 'b2', starts_on: '2026-12-26', ends_on: '2026-12-26' }
+        off = [early, late]
+        paid = [row('2026-12-20', 16)]
+        open(early)
+        expect(await screen.findAllByText('16.00 hours for the week, shared with another holiday')).toHaveLength(2)
+        expect(screen.getByText('Shared with another holiday: one figure for the whole week.')).toBeInTheDocument()
+    })
+
+    it.each(['Add a new one instead', 'Edit', 'person'])('drops the message on %s', async how => {
+        off = [holiday]
+        render(<TimeOffDialog employees={[ANA, BEA]} initialAbsence={holiday} restaurantId="r1" userId="u1" onClose={() => {}} />)
+        await screen.findByLabelText('Hours each week')
+        await userEvent.type(screen.getByLabelText('Hours each week'), '20')
+        hoursWriteFails = true
+        save()
+        await screen.findByText(/^Saved, but the holiday hours were not/)
+        await waitFor(() => expect(who()).toBeEnabled())
+        if (how === 'person') fireEvent.change(who(), { target: { value: 'e2' } })
+        else fireEvent.click(screen.getByRole('button', { name: how }))
+        expect(screen.queryByText(/^Saved, but the holiday hours were not/)).not.toBeInTheDocument()
+    })
+
+    it('keeps the message left by a delete of the one being changed', async () => {
+        off = [holiday]
+        paid = [row('2026-12-20', 20)]
+        hoursWriteFails = true
+        open(holiday)
+        await screen.findByLabelText(first)
+        failHoursDelete = true
+        fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+        expect(await screen.findByText(/^The time off is deleted, but its holiday hours/)).toBeInTheDocument()
     })
 
     it('stays on the saved holiday when the hours are refused', async () => {
@@ -319,5 +487,51 @@ describe('the hours of a holiday', () => {
         open()
         expect(await screen.findByText('20.00 hours each week')).toBeInTheDocument()
         expect(screen.getByText('No hours yet')).toBeInTheDocument()
+    })
+})
+
+describe('after a write, and while one is running', () => {
+    const holiday = {
+        id: 'a5', employee_id: 'e1', kind: 'holiday', status: 'approved',
+        starts_on: '2026-12-20', ends_on: '2026-12-26',
+    }
+    const dialog = props => render(
+        <TimeOffDialog employees={[ANA]} initialEmployeeId="e1" restaurantId="r1" userId="u1" onClose={() => {}} {...props} />,
+    )
+    const day = value => fireEvent.change(document.querySelectorAll('input[type="date"]')[0], { target: { value } })
+
+    it('knows what was written when reading it back fails, and deletes it with the holiday', async () => {
+        dialog()
+        day('2026-12-22')
+        await userEvent.type(await screen.findByLabelText(/^Hours, /), '20')
+        hoursReadFails = true
+        fireEvent.click(screen.getByRole('button', { name: 'Add time off' }))
+        fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
+        await waitFor(() => expect(cleared).toEqual(['2026-12-20']))
+        expect(asked[0].message).toContain('20.00 hours in the week of 20 Dec will be removed too.')
+    })
+
+    it('reads nothing until what it was told to wait for is done', async () => {
+        let done
+        const beforeRead = () => new Promise(resolve => { done = resolve })
+        off = [holiday]
+        dialog({ beforeRead })
+        await new Promise(resolve => setTimeout(resolve, 20))
+        expect(screen.getByText('Reading...')).toBeInTheDocument()
+        done()
+        expect(await screen.findByRole('button', { name: 'Delete' })).toBeInTheDocument()
+    })
+
+    it('holds Edit, Delete and Add a new one while it saves', async () => {
+        off = [holiday]
+        dialog({ initialAbsence: holiday })
+        await screen.findByRole('button', { name: 'Delete' })
+        holdInsert = []
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+        const names = ['Edit', 'Delete', 'Add a new one instead']
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled())
+        for (const name of names) expect(screen.getByRole('button', { name })).toBeDisabled()
+        holdInsert[0]()
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled())
     })
 })

@@ -204,7 +204,7 @@ describe('one day', () => {
         const cell = dayCell({
             ...args,
             shifts: [{ shift_date: MON, starts_at: '09:00', ends_at: '17:00' }],
-            absences: [{ employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: MON, ends_on: MON, hours: 8 }],
+            absences: [{ employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: MON, ends_on: MON }],
         })
         expect(cell.unanswered).toBe(false)
     })

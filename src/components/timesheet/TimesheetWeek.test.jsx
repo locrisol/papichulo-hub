@@ -71,7 +71,7 @@ describe('Tab, which goes box to box and nowhere else', () => {
     // the way from Monday to Tuesday.
     it('steps from one box straight to the next', async () => {
         grid({
-            absences: [{ id: 'a1', employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: TUE, ends_on: TUE, hours: 8 }],
+            absences: [{ id: 'a1', employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: TUE, ends_on: TUE }],
             entries: [{ id: 't1', employee_id: 'e1', work_date: MON, starts_at: '09:00:00', ends_at: '17:00:00', kind: 'worked', note: 'stayed to close' }],
         })
 
@@ -84,7 +84,7 @@ describe('Tab, which goes box to box and nowhere else', () => {
 
     it('leaves every one of them pressable', () => {
         grid({
-            absences: [{ id: 'a1', employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: TUE, ends_on: TUE, hours: 8 }],
+            absences: [{ id: 'a1', employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: TUE, ends_on: TUE }],
         })
         // The Holiday column heading says the same word, so the chip is asked
         // for by where it is rather than by what it says.

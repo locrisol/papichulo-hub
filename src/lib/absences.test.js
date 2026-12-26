@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import {
     ABSENCE_KINDS, kindLabel, takesHours, coversDate, absencesOn, absenceOn, absenceDays,
-    absenceRange, overlappingAbsence, absenceProblem, sortAbsences, nextAbsence, holidayHoursInWeek,
+    absenceRange, overlappingAbsence, absenceProblem, sortAbsences, nextAbsence,
     wholeDayOn, holidayHoursFor, weeksOfHoliday, weeksLeftWithoutHoliday,
-    holidayHoursProblem, removedHoursWords,
+    holidayHoursProblem, removedHoursWords, sharedHolidayWeek,
 } from '@/lib/absences'
 
 const away = (extra = {}) => ({
@@ -211,80 +211,6 @@ describe('the list', () => {
     })
 })
 
-// The holiday hours falling inside one week.
-//
-// A fortnight off is one row carrying one number off the payslip, so a week
-// holding half of it gets half. Split evenly rather than matched to what
-// somebody would have been rostered, because that is a guess about a week
-// nobody built, and the pieces have to add back up to the payslip.
-describe('holidayHoursInWeek', () => {
-    const WEEK = [
-        '2026-08-23', '2026-08-24', '2026-08-25', '2026-08-26',
-        '2026-08-27', '2026-08-28', '2026-08-29',
-    ]
-
-    it('gives the whole lot to a week that holds all of it', () => {
-        const off = [away({ hours: 20, starts_on: WEEK[1], ends_on: WEEK[5] })]
-        expect(holidayHoursInWeek(off, 'e1', WEEK)).toBe(20)
-    })
-
-    it('splits one that runs over two weeks', () => {
-        // Ten days at four hours each, four of them inside this week.
-        const off = [away({ hours: 40, starts_on: '2026-08-20', ends_on: '2026-08-29' })]
-        expect(holidayHoursInWeek(off, 'e1', WEEK)).toBe(28)
-    })
-
-    it('adds two of them up', () => {
-        const off = [
-            away({ id: 'a1', hours: 8, starts_on: WEEK[1], ends_on: WEEK[1] }),
-            away({ id: 'a2', hours: 8, starts_on: WEEK[4], ends_on: WEEK[4] }),
-        ]
-        expect(holidayHoursInWeek(off, 'e1', WEEK)).toBe(16)
-    })
-
-    it('leaves out other people', () => {
-        const off = [away({ hours: 20, employee_id: 'e2' })]
-        expect(holidayHoursInWeek(off, 'e1', WEEK)).toBe(0)
-    })
-
-    it('leaves out one that was turned down', () => {
-        const off = [away({ hours: 20, status: 'declined' })]
-        expect(holidayHoursInWeek(off, 'e1', WEEK)).toBe(0)
-    })
-
-    // A request nobody has answered is not time off yet. The payroll mail
-    // already left these out and the PDF attached to it did not, so the two
-    // could disagree about the same holiday.
-    it('leaves out one still waiting for approval, even with hours on it', () => {
-        const off = [away({ hours: 20, status: 'requested' })]
-        expect(holidayHoursInWeek(off, 'e1', WEEK)).toBe(0)
-    })
-
-    // Only a holiday carries hours. A figure on any other kind is not holiday.
-    it('leaves out hours on anything that is not a holiday', () => {
-        const off = [away({ kind: 'unpaid', hours: 20 })]
-        expect(holidayHoursInWeek(off, 'e1', WEEK)).toBe(0)
-    })
-
-    // A day off with no hours on it is not a holiday anybody is counting.
-    it('leaves out anything with no hours recorded', () => {
-        const off = [away({ kind: 'day_off', hours: null })]
-        expect(holidayHoursInWeek(off, 'e1', WEEK)).toBe(0)
-    })
-
-    it('says nothing when there is nothing', () => {
-        expect(holidayHoursInWeek([], 'e1', WEEK)).toBe(0)
-        expect(holidayHoursInWeek(null, 'e1', WEEK)).toBe(0)
-    })
-
-    // Rounded once at the end, so three days of a seven day holiday does not
-    // come back with a tail of decimals on it.
-    it('comes back to two decimals', () => {
-        const off = [away({ hours: 10, starts_on: WEEK[0], ends_on: '2026-08-31' })]
-        expect(holidayHoursInWeek(off, 'e1', WEEK)).toBe(7.78)
-    })
-})
-
 describe('a request is not time off yet', () => {
     const rows = [
         { id: 'a', employee_id: 'e1', kind: 'holiday', starts_on: '2026-09-14', ends_on: '2026-09-16', status: 'requested' },
@@ -398,5 +324,20 @@ describe('what is said before hours are taken away', () => {
     it('is nothing when none of them has any', () => {
         expect(removedHoursWords(rows, 'e1', ['2026-12-20'])).toBe('')
         expect(removedHoursWords(rows, 'e2', ['2026-12-27'])).toBe('')
+    })
+})
+
+describe('a week two holidays share', () => {
+    const one = away({ id: 'a1', starts_on: '2026-12-21', ends_on: '2026-12-22' })
+    const two = away({ id: 'a2', starts_on: '2026-12-26', ends_on: '2026-12-28' })
+
+    it('is one another approved holiday of theirs has a day in', () => {
+        expect(sharedHolidayWeek([one, two], 'e1', '2026-12-20', 'a1')).toBe(true)
+        expect(sharedHolidayWeek([one, two], 'e1', '2026-12-27', 'a2')).toBe(false)
+    })
+
+    it('takes no notice of a request, a sick day or somebody else', () => {
+        const others = [{ ...two, status: 'requested' }, { ...two, kind: 'sick' }, { ...two, employee_id: 'e2' }]
+        expect(sharedHolidayWeek([one, ...others], 'e1', '2026-12-20', 'a1')).toBe(false)
     })
 })

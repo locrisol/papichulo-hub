@@ -1,7 +1,7 @@
 import { dayName, dayNumber, fullDayLabel } from '@/lib/dates'
 import { fmtMoney } from '@/lib/format'
 import { weekTotals, cellColour, GUEST_LABEL } from '@/lib/timesheet'
-import { kindLabel as absenceLabel } from '@/lib/absences'
+import { kindLabel as absenceLabel, takesHours } from '@/lib/absences'
 
 // The same week on a phone.
 //
@@ -82,6 +82,9 @@ export default function TimesheetPhone({ rows, dates, onOpenDay, onName }) {
                                 {row.holiday.toFixed(2)} holiday
                             </p>
                         )}
+                        {row.days.some(noHoursYet) && (
+                            <p className="text-[0.66rem] font-semibold text-accent-ink">no hours yet</p>
+                        )}
                     </div>
                 </div>
             ))}
@@ -95,6 +98,9 @@ export default function TimesheetPhone({ rows, dates, onOpenDay, onName }) {
     )
 }
 
+// A holiday day whose week nobody has put hours on.
+const noHoursYet = cell => Boolean(cell.absence) && takesHours(cell.absence.kind) && cell.holidayWeek === null
+
 // One day, small enough to fit seven across a phone and still be a thumb sized
 // target. A dot means nothing was worked, which reads as quieter than a nought.
 function DayChip({ cell, onOpen }) {
@@ -105,7 +111,7 @@ function DayChip({ cell, onOpen }) {
         <button
             type="button"
             onClick={onOpen}
-            aria-label={`${fullDayLabel(cell.date)}${cell.absence ? `, ${absenceLabel(cell.absence.kind)}` : ''}${worked ? `, ${cell.hours.toFixed(2)} hours` : ''}`}
+            aria-label={`${fullDayLabel(cell.date)}${cell.absence ? `, ${absenceLabel(cell.absence.kind)}` : ''}${noHoursYet(cell) ? ', no hours yet' : ''}${worked ? `, ${cell.hours.toFixed(2)} hours` : ''}`}
             className={`w-8 h-9 rounded text-[0.58rem] font-bold tabular-nums flex items-center justify-center
                 border transition-colors focus:outline-none focus:ring-2 focus:ring-accent
                 ${cell.unanswered || cell.open ? 'border-accent border-dashed' : 'border-transparent'}
