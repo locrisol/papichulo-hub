@@ -79,6 +79,33 @@ export function spansToDraw(entries) {
     return entries.length ? [entries[0]] : [{ id: null, starts_at: '', ends_at: '' }]
 }
 
+// The reasons a day shows, each with the rows it is written on.
+//
+// **One reason a day, never one a shift** (his, 26 December 2026): a till
+// shift emptied beside the one that was put right asked for a second sentence
+// about the same mistake, and he had been typing the same words twice. Nothing
+// written yet is one empty box, on a saved row where there is one, so the
+// words do not start a row of their own.
+//
+// Days from before this can hold two different reasons. Both still show, since
+// both go to the accountant, and the same words on two rows are one reason.
+export function reasonsOn(entries) {
+    const reasons = []
+    for (const entry of entries) {
+        const text = String(entry.note || '').trim()
+        if (!text) continue
+        const same = reasons.find(r => r.text === text)
+        if (same) same.entries.push(entry)
+        else reasons.push({ text, entries: [entry] })
+    }
+    if (reasons.length) return reasons
+
+    const holder = entries.find(e => e.id && e.starts_at)
+        || entries.find(e => e.id)
+        || spansToDraw(entries)[0]
+    return [{ text: '', entries: [holder] }]
+}
+
 export function kindOf(value) {
     return KINDS.find(k => k.value === value) || KINDS[0]
 }
@@ -322,9 +349,11 @@ export function dayCell({
         // their hours can only be typed, and the label says why the report has
         // nothing for them. A till time moved by hand still asks: the label
         // says what the day was, not why the clock was wrong.
-        unexplained: mine.some(e => (
-            !String(e.note || '').trim()
-            && (e.source === 'corrected' || (imported && e.source === 'typed' && kindOf(e.kind).value === 'worked'))
+        //
+        // One reason answers for the whole day, whichever shift it is written
+        // on. See reasonsOn.
+        unexplained: !mine.some(e => String(e.note || '').trim()) && mine.some(e => (
+            e.source === 'corrected' || (imported && e.source === 'typed' && kindOf(e.kind).value === 'worked')
         )),
         // A clock in with no clock out. It comes to nought hours and the pay
         // mail only carries a shift with both ends, so left alone the day
