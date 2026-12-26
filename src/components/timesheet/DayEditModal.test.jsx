@@ -32,10 +32,42 @@ describe('a day with a shift somebody emptied', () => {
         expect(screen.getByLabelText('Clock in')).toHaveValue('09:16:08')
     })
 
-    it('keeps the comment on the emptied shift, under its own label', () => {
+    // His, 26 December 2026: never two reasons for one day.
+    it('asks for one reason, and keeps it on the shift that stands', async () => {
+        const calls = open([{ ...emptied, note: null }, { ...stands, note: null }])
+        const boxes = screen.getAllByLabelText(/for the accountant/)
+        expect(boxes).toHaveLength(1)
+        await userEvent.type(boxes[0], 'Clocked out by mistake')
+        await userEvent.tab()
+        expect(calls.onNote).toHaveBeenCalledTimes(1)
+        expect(calls.onNote).toHaveBeenCalledWith(expect.objectContaining({ id: 't1' }), 'Clocked out by mistake')
+    })
+
+    it('asks for one reason on a split shift too', () => {
+        open([{ ...stands, note: null }, { ...stands, id: 't3', starts_at: '18:00:00', ends_at: '21:00:00', note: null }])
+        expect(screen.getAllByLabelText('Clock in')).toHaveLength(2)
+        expect(screen.getAllByLabelText('Why, for the accountant')).toHaveLength(1)
+    })
+
+    it('shows a reason written on the emptied shift, with no second box', () => {
+        open([{ ...stands, note: null }, emptied])
+        expect(screen.getByLabelText('Why, for the accountant')).toHaveValue('Clock out by mistake earlier')
+    })
+
+    it('still shows both when an older day has two different ones', () => {
         open([stands, emptied])
-        expect(screen.getByLabelText('Why a shift was taken out, for the accountant')).toHaveValue('Clock out by mistake earlier')
-        expect(screen.queryByText('Why nothing was worked, for the accountant')).not.toBeInTheDocument()
+        expect(screen.getAllByLabelText('Why, for the accountant').map(b => b.value))
+            .toEqual(['Stayed to close the store', 'Clock out by mistake earlier'])
+    })
+
+    it('shows the same words on two shifts once, and changes both', async () => {
+        const calls = open([{ ...stands, note: 'By mistake' }, { ...emptied, note: 'By mistake' }])
+        const box = screen.getByLabelText('Why, for the accountant')
+        await userEvent.type(box, ' again')
+        await userEvent.tab()
+        await waitFor(() => expect(calls.onNote).toHaveBeenCalledTimes(2))
+        expect(calls.onNote.mock.calls.map(([e, words]) => [e.id, words]))
+            .toEqual([['t1', 'By mistake again'], ['t2', 'By mistake again']])
     })
 
     it('offers another shift again', () => {

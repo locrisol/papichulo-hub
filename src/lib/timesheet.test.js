@@ -561,6 +561,20 @@ describe('whether the week can go anywhere', () => {
         expect(weekAnswered(rows)).toBe(true)
     })
 
+    // His, 26 December 2026: one reason a day, whichever shift it is on.
+    it('is happy with one reason for a day whose second shift was emptied', () => {
+        const day = (first, second) => [personWeek({
+            person: aoife, weekStart: WEEK, shifts: rostered, today: AFTER, imported: true,
+            entries: [
+                shift({ id: 't1', employee_id: 'e1', work_date: TUE, starts_at: '09:20:00', ends_at: '17:00:00', source: 'corrected', note: first }),
+                shift({ id: 't2', employee_id: 'e1', work_date: TUE, starts_at: null, ends_at: null, source: 'corrected', note: second }),
+            ],
+        })]
+        expect(weekAnswered(day('clocked out by mistake', null))).toBe(true)
+        expect(weekAnswered(day(null, 'clocked out by mistake'))).toBe(true)
+        expect(weekAnswered(day(null, ' '))).toBe(false)
+    })
+
     // A week typed by hand with no file behind it says nothing new by saying
     // it was typed, so it is never asked for a comment.
     it('asks nothing of a week that was typed rather than imported', () => {
