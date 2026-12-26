@@ -17,12 +17,12 @@
 // So a week is three sources laid over each other: what the roster planned,
 // what the absences say, and what the clock recorded.
 
-import { weekDates, todayISO, addDays, dayLabel } from '@/lib/dates'
+import { weekDates, weekStartOf, todayISO, addDays, dayLabel } from '@/lib/dates'
 import { num, round2 } from '@/lib/format'
 import { spanHours, toSeconds } from '@/lib/clock'
 import { toMinutes, shiftMinutes, fmtHours } from '@/lib/roster'
 import {
-    wholeDayOn, absenceDays, holidayHoursInWeek, isPartDay, awayRank, kindOf as absenceKind,
+    wholeDayOn, absenceDays, holidayHoursInWeek, holidayHoursFor, isPartDay, awayRank, kindOf as absenceKind,
 } from '@/lib/absences'
 import { bankHolidayOn } from '@/lib/bankHolidays'
 
@@ -877,9 +877,12 @@ export function awayWords(day) {
 // that disagreed with the mail it was attached to would be worse than no PDF.
 //
 // `half` is where the second week starts, which is always seven.
+// `holidayRows` is holiday_hours for the weeks of those dates.
 export function personPeriod({
-    people = [], entries = [], absences = [], dates = [], half = 7,
+    people = [], entries = [], absences = [], holidayRows = [], dates = [], half = 7,
 }) {
+    // The weeks on the paper: a fortnight adds its two up.
+    const weeks = [...new Set(dates.map(weekStartOf))]
     // Two approved absences can cover one day, and the first row back from the
     // database used to win, so the mail and PDF could say something other than
     // the Timesheet screen. A whole day beats a part day, then sick, unpaid,
@@ -972,7 +975,9 @@ export function personPeriod({
             bankHoliday: weekBank[0] + weekBank[1],
             // Sundays with hours on them, a bank holiday Sunday included.
             sundays: days.filter(d => d.hours > 0 && new Date(`${d.date}T00:00:00Z`).getUTCDay() === 0).length,
-            holiday: holidayHoursInWeek(absences, person.id, dates),
+            // The weekly figures, whether or not a day is marked away that
+            // week: hours typed with no days off are still paid.
+            holiday: round2(weeks.reduce((t, w) => t + (holidayHoursFor(holidayRows, person.id, w) ?? 0), 0)),
             trial: ofKind('trial'),
             training: ofKind('training'),
             sickDays: daysOf('sick', false),
@@ -1017,9 +1022,12 @@ export const SEND_SHAPE = 1
 // **Only ever compare this with this.** In the fourteen day personPeriod a
 // bank holiday in week 2 sits in weekBank[1]; here it is weekBank[0]. Laying
 // one over the other would show red for a figure that never moved.
-export function weekAsSent({ team = [], entries = [], absences = [], periodStart, weekStart }) {
+export function weekAsSent({ team = [], entries = [], absences = [], holidayRows = [], periodStart, weekStart }) {
     const people = peopleFor(team || [], entries || [], periodStart, addDays(periodStart, 13))
-    return personPeriod({ people, entries: entries || [], absences: absences || [], dates: weekDates(weekStart) })
+    return personPeriod({
+        people, entries: entries || [], absences: absences || [], holidayRows: holidayRows || [],
+        dates: weekDates(weekStart),
+    })
 }
 
 // The figures an email shows for each person, in the order a line says them.

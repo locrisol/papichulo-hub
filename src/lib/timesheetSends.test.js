@@ -37,8 +37,8 @@ const base = [
 const sick = [{ employee_id: 'e3', kind: 'sick', status: 'approved', starts_on: '2026-11-04', ends_on: '2026-11-04' }]
 
 // Both copies, the same arguments.
-const week = (entries, absences = [], weekStart = PERIOD) => {
-    const args = { team, entries, absences, periodStart: PERIOD, weekStart }
+const week = (entries, absences = [], weekStart = PERIOD, holidayRows = []) => {
+    const args = { team, entries, absences, holidayRows, periodStart: PERIOD, weekStart }
     return [weekAsSent(args), appWeekAsSent(args)]
 }
 const changed = (before, after, scope = 'week') => {
@@ -116,10 +116,18 @@ describe('what counts as a change since week 1 went on its own', () => {
     })
 
     it('finds a holiday added', () => {
-        const holiday = [{ employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: '2026-11-04', ends_on: '2026-11-04', hours: 8 }]
-        const [aoife] = changed([base], [base, holiday])
+        const holiday = [{ employee_id: 'e1', kind: 'holiday', status: 'approved', starts_on: '2026-11-04', ends_on: '2026-11-04' }]
+        const rows = [{ employee_id: 'e1', week_start: PERIOD, hours: 8 }]
+        const [aoife] = changed([base], [base, holiday, PERIOD, rows])
         expect(aoife.figures).toEqual([{ field: 'holiday', was: 0, now: 8 }])
         expect(aoife.days.map(d => d.date)).toEqual(['2026-11-04'])
+    })
+
+    it('finds holiday hours typed or changed with no day marked away', () => {
+        const rows = hours => [{ employee_id: 'e1', week_start: PERIOD, hours }]
+        const [aoife] = changed([base, [], PERIOD, rows(20)], [base, [], PERIOD, rows(16)])
+        expect(aoife.figures).toEqual([{ field: 'holiday', was: 20, now: 16 }])
+        expect(aoife.days).toEqual([])
     })
 
     it('finds a sick day turned into part of a day', () => {

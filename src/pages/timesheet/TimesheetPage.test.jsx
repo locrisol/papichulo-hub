@@ -136,6 +136,7 @@ beforeEach(() => {
     rows.sales_records = []
     rows.timesheet_weeks = []
     rows.timesheet_sends = []
+    rows.holiday_hours = []
 })
 
 describe('typing into a cell with nothing in it', () => {

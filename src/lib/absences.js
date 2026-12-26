@@ -12,7 +12,7 @@
 // on their row and left there, because somebody back early from a holiday or
 // coming in for one shift is a real thing.
 
-import { addDays, fullDate } from '@/lib/dates'
+import { addDays, fullDate, weekStartOf } from '@/lib/dates'
 
 // The kinds, and what each one is called on screen.
 //
@@ -220,6 +220,58 @@ export function holidayHoursInWeek(absences, employeeId, weekDates) {
     // Two decimals, the same as every other hour figure, and rounded once at
     // the end rather than per absence.
     return Math.round(total * 100) / 100
+}
+
+// What one person's holiday pays in one week, or null when nobody has entered
+// it. 0 is an answer, nothing that week, and reads differently on screen from
+// a box still empty.
+//
+// The rows are holiday_hours, one a person a week (26 December 2026). Before
+// that the figure sat on the absence and was spread over its days, so 40 hours
+// over two and a half weeks never came out as 20 a week. The absence says
+// which days; this says what the week pays.
+//
+// **Copied into weekly-report-email/timesheet.js**, which cannot import this.
+export function holidayHoursFor(rows, employeeId, weekStart) {
+    const row = (rows || []).find(r => r.employee_id === employeeId && r.week_start === weekStart)
+    return row ? Number(row.hours) : null
+}
+
+// The Sunday to Saturday weeks a stretch touches, in order, with how many of
+// its days fall in each.
+export function weeksOfHoliday(startsOn, endsOn) {
+    const weeks = []
+    if (!startsOn) return weeks
+    const to = endsOn || startsOn
+    for (let d = startsOn; d <= to; d = addDays(d, 1)) {
+        const weekStart = weekStartOf(d)
+        const last = weeks[weeks.length - 1]
+        if (last?.weekStart === weekStart) last.days++
+        else weeks.push({ weekStart, days: 1 })
+    }
+    return weeks
+}
+
+// The weeks that a delete, or a change to one, leaves with no approved holiday
+// day in them, so their hours have nothing left to belong to. `before` is the
+// absence as it was, `after` as it will be and null for a delete, and
+// `absences` has to hold the person's other holidays around those dates, or a
+// week one of them still covers is named too.
+//
+// Only an approved holiday counts, on both sides: hours typed for a week with
+// only a request on it are not the request's to take away.
+export function weeksLeftWithoutHoliday(absences, before, after = null) {
+    const isHoliday = a => a?.kind === 'holiday' && (!a.status || a.status === 'approved')
+    if (!isHoliday(before)) return []
+
+    const others = (absences || []).filter(a => a.id !== before.id)
+    const kept = new Set([...others, after]
+        .filter(a => isHoliday(a) && a.employee_id === before.employee_id)
+        .flatMap(a => weeksOfHoliday(a.starts_on, a.ends_on).map(w => w.weekStart)))
+
+    return weeksOfHoliday(before.starts_on, before.ends_on)
+        .map(w => w.weekStart)
+        .filter(w => !kept.has(w))
 }
 
 // Newest first, which is the order somebody wants to read their own list in.

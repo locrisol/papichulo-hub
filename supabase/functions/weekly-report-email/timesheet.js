@@ -310,7 +310,10 @@ export function awayWords(day) {
 // starts. The two weeks are kept apart all the way through because the summary
 // shows each: one amount gets paid, but when something is queried
 // she still needs to know which week the hours fell in.
-export function personPeriod({ people = [], entries = [], absences = [], dates = [], half = 7 }) {
+export function personPeriod({ people = [], entries = [], absences = [], holidayRows = [], dates = [], half = 7 }) {
+    // The weeks on the paper: a fortnight adds its two up.
+    const weeks = [...new Set(dates.map(weekStartOf))]
+
     return people.map(person => {
         const mine = entries.filter(e => belongsTo(e, person))
 
@@ -390,7 +393,9 @@ export function personPeriod({ people = [], entries = [], absences = [], dates =
             // Sundays with hours on them, a bank holiday Sunday included. A
             // count for her, never money (no Sunday premium, his rule).
             sundays: days.filter(d => d.hours > 0 && new Date(`${d.date}T00:00:00Z`).getUTCDay() === 0).length,
-            holiday: holidayHoursInWeek(absences, person.id, dates),
+            // The weekly figures, whether or not a day is marked away that
+            // week: hours typed with no days off are still paid.
+            holiday: two(weeks.reduce((t, w) => t + (holidayHoursFor(holidayRows, person.id, w) ?? 0), 0)),
             // Worked hours either way. They stay inside the total and are said
             // again, because a person on trial may not be on the payroll at all
             // and that is the thing she has to ask about.
@@ -431,10 +436,12 @@ const two = v => Math.round(num(v) * 100) / 100
 // One week as an email has it: personPeriod over its seven days, for the
 // people of its pay period. Only ever compared with another of these: in the
 // fourteen days a week 2 bank holiday sits in weekBank[1], here in weekBank[0].
-export function weekAsSent({ team = [], entries = [], absences = [], periodStart, weekStart }) {
+export function weekAsSent({ team = [], entries = [], absences = [], holidayRows = [], periodStart, weekStart }) {
     const people = peopleFor(team || [], entries || [], periodStart, addDays(periodStart, 13))
     const dates = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i))
-    return personPeriod({ people, entries: entries || [], absences: absences || [], dates })
+    return personPeriod({
+        people, entries: entries || [], absences: absences || [], holidayRows: holidayRows || [], dates,
+    })
 }
 
 const CHANGE_HOURS = ['worked', 'bankHoliday', 'holiday', 'trial', 'training']
@@ -633,31 +640,18 @@ function iso(date) {
     return date.toISOString().slice(0, 10)
 }
 
-// What a holiday is worth inside this week.
-//
-// The hours belong to the whole absence and are split evenly across its days,
-// which is what the roster has always done and what makes the pieces add back
-// up to the figure on the payslip. Only the days inside this week count, so a
-// holiday running into next Sunday comes out right on both sides.
-export function holidayHoursInWeek(absences = [], employeeId, dates = []) {
-    let total = 0
-    for (const away of absences) {
-        if (away.employee_id !== employeeId) continue
-        if (away.kind !== 'holiday') continue
-        if (away.status && away.status !== 'approved') continue
-        if (away.hours == null) continue
+// What one person's holiday pays in one week, or null when nobody has entered
+// it. The app's own holidayHoursFor (src/lib/absences.js), written out again
+// because this folder cannot import it.
+export function holidayHoursFor(rows, employeeId, weekStart) {
+    const row = (rows || []).find(r => r.employee_id === employeeId && r.week_start === weekStart)
+    return row ? num(row.hours) : null
+}
 
-        const from = String(away.starts_on).slice(0, 10)
-        const to = String(away.ends_on || away.starts_on).slice(0, 10)
-        const run = daysBetween(from, to)
-        if (run < 1) continue
-
-        const inside = dates.filter(d => d >= from && d <= to).length
-        if (!inside) continue
-
-        total += (num(away.hours) / run) * inside
-    }
-    return Math.round(total * 100) / 100
+// The Sunday that starts a date's week, the app's weekStartOf.
+function weekStartOf(date) {
+    const d = new Date(`${date}T00:00:00Z`)
+    return iso(new Date(d.getTime() - d.getUTCDay() * 86400000))
 }
 
 function daysBetween(from, to) {

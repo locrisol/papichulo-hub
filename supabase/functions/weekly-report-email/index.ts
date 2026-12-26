@@ -643,7 +643,7 @@ async function sendTimesheet({
         return json({ error: 'That date does not start a pay period.' }, 400)
     }
 
-    const [team, entries, absences, marks, copies] = await Promise.all([
+    const [team, entries, absences, holidays, marks, copies] = await Promise.all([
         // Where each stands on permission to work as well, for the list
         // everybody employed is on (his, 1 November 2026).
         admin.from('employees')
@@ -659,9 +659,14 @@ async function sendTimesheet({
         // The two part day times as well, or somebody who worked until three
         // and went home sick reads as a whole day off sick.
         admin.from('absences')
-            .select('employee_id, kind, status, starts_on, ends_on, hours, can_work_from, can_work_to')
+            .select('employee_id, kind, status, starts_on, ends_on, can_work_from, can_work_to')
             .eq('restaurant_id', forRestaurant)
             .lte('starts_on', periodEnd).gte('ends_on', period),
+        // What each week's holiday pays, kept a week at a time.
+        admin.from('holiday_hours')
+            .select('employee_id, week_start, hours')
+            .eq('restaurant_id', forRestaurant)
+            .in('week_start', weeks),
         // When each week last went, and what each email said (his, 9
         // November 2026), so this one can say what changed since.
         admin.from('timesheet_weeks')
@@ -678,7 +683,7 @@ async function sendTimesheet({
     // **Every read is checked.** A failed read left unchecked would keep an
     // empty week as what was sent, and the next email would say everybody
     // had been added since.
-    const failed = team.error || entries.error || absences.error || marks.error
+    const failed = team.error || entries.error || absences.error || holidays.error || marks.error
     if (failed) {
         console.warn('the hours could not be read', failed)
         return json({ error: 'The hours could not be read, so nothing was sent.' }, 500)
@@ -695,6 +700,7 @@ async function sendTimesheet({
 
     const worked = entries.data || []
     const away = absences.data || []
+    const holidayRows = holidays.data || []
     const filed = Object.fromEntries((marks.data || []).map(m => [m.week_start, m.filed_at]))
 
     // On the day it goes, in Ireland.
@@ -723,7 +729,7 @@ async function sendTimesheet({
     // Each week as it is now, the way a copy of it is kept, and what changed
     // since the last real email that carried it.
     const asNow = carried.map(weekStart => weekAsSent({
-        team: team.data || [], entries: worked, absences: away, periodStart: period, weekStart,
+        team: team.data || [], entries: worked, absences: away, holidayRows, periodStart: period, weekStart,
     }))
     const earlier = keeps
         ? earlierSends({ weeks: carried.map((weekStart, i) => ({ weekStart, now: asNow[i] })), sends: copies.data || [], filed })
@@ -760,7 +766,7 @@ async function sendTimesheet({
     let mail = timesheetEmail({
         restaurantName: restaurant?.name,
         periodStart: period,
-        people: scope === 'week' ? asNow[0] : personPeriod({ people, entries: worked, absences: away, dates }),
+        people: scope === 'week' ? asNow[0] : personPeriod({ people, entries: worked, absences: away, holidayRows, dates }),
         comment: String(comment || '').trim(),
         test: Boolean(test),
         permissions: permissionList(team.data || [], today, restaurant?.roster_rules?.permissionGrace || DEFAULT_GRACE),

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
     ABSENCE_KINDS, kindLabel, takesHours, coversDate, absencesOn, absenceOn, absenceDays,
     absenceRange, overlappingAbsence, absenceProblem, sortAbsences, nextAbsence, holidayHoursInWeek,
-    wholeDayOn,
+    wholeDayOn, holidayHoursFor, weeksOfHoliday, weeksLeftWithoutHoliday,
 } from '@/lib/absences'
 
 const away = (extra = {}) => ({
@@ -294,5 +294,80 @@ describe('a request is not time off yet', () => {
 
     it('still ignores one that was declined', () => {
         expect(absenceOn(rows, 'e1', '2026-09-20')).toBeNull()
+    })
+})
+
+describe('holiday hours a week', () => {
+    const rows = [
+        { employee_id: 'e1', week_start: '2026-12-20', hours: '20.00' },
+        { employee_id: 'e1', week_start: '2026-12-27', hours: 0 },
+    ]
+
+    it('is the week\'s own figure, as a number', () => {
+        expect(holidayHoursFor(rows, 'e1', '2026-12-20')).toBe(20)
+    })
+
+    it('is null until somebody enters it, and 0 when they entered 0', () => {
+        expect(holidayHoursFor(rows, 'e1', '2026-12-27')).toBe(0)
+        expect(holidayHoursFor(rows, 'e1', '2027-01-03')).toBeNull()
+        expect(holidayHoursFor(rows, 'e2', '2026-12-20')).toBeNull()
+        expect(holidayHoursFor(null, 'e1', '2026-12-20')).toBeNull()
+    })
+})
+
+describe('the weeks a holiday touches', () => {
+    // 18 December 2026 is a Friday and 4 January 2027 a Monday.
+    it('is every Sunday to Saturday it has a day in', () => {
+        expect(weeksOfHoliday('2026-12-18', '2027-01-04')).toEqual([
+            { weekStart: '2026-12-13', days: 2 },
+            { weekStart: '2026-12-20', days: 7 },
+            { weekStart: '2026-12-27', days: 7 },
+            { weekStart: '2027-01-03', days: 2 },
+        ])
+    })
+
+    it('is one week for a single day, and none with no dates', () => {
+        expect(weeksOfHoliday('2026-12-30')).toEqual([{ weekStart: '2026-12-27', days: 1 }])
+        expect(weeksOfHoliday('')).toEqual([])
+        expect(weeksOfHoliday('2026-12-30', '2026-12-29')).toEqual([])
+    })
+})
+
+describe('the weeks left with no holiday', () => {
+    const long = away({ starts_on: '2026-12-18', ends_on: '2027-01-04' })
+
+    it('is every week of one that is deleted', () => {
+        expect(weeksLeftWithoutHoliday([long], long))
+            .toEqual(['2026-12-13', '2026-12-20', '2026-12-27', '2027-01-03'])
+    })
+
+    it('keeps a week another approved holiday of theirs still covers', () => {
+        const other = away({ id: 'a2', starts_on: '2026-12-31', ends_on: '2026-12-31' })
+        expect(weeksLeftWithoutHoliday([long, other], long))
+            .toEqual(['2026-12-13', '2026-12-20', '2027-01-03'])
+    })
+
+    it('does not count a request, somebody else\'s or a sick day', () => {
+        const day = { starts_on: '2026-12-31', ends_on: '2026-12-31' }
+        const none = [
+            away({ id: 'a2', ...day, status: 'requested' }),
+            away({ id: 'a3', ...day, employee_id: 'e2' }),
+            away({ id: 'a4', ...day, kind: 'sick' }),
+        ]
+        expect(weeksLeftWithoutHoliday([long, ...none], long)).toHaveLength(4)
+    })
+
+    it('is only the weeks dropped when the dates change', () => {
+        const shorter = { ...long, ends_on: '2026-12-26' }
+        expect(weeksLeftWithoutHoliday([long], long, shorter)).toEqual(['2026-12-27', '2027-01-03'])
+    })
+
+    it('is every week when it stops being a holiday', () => {
+        expect(weeksLeftWithoutHoliday([long], long, { ...long, kind: 'unpaid' })).toHaveLength(4)
+    })
+
+    it('is nothing for one that was not an approved holiday', () => {
+        expect(weeksLeftWithoutHoliday([], away({ status: 'requested' }))).toEqual([])
+        expect(weeksLeftWithoutHoliday([], away({ kind: 'sick' }))).toEqual([])
     })
 })

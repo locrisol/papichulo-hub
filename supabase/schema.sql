@@ -1649,7 +1649,7 @@ COMMENT ON COLUMN "public"."absences"."can_work_from" IS 'For part of a day: the
 COMMENT ON COLUMN "public"."absences"."can_work_to" IS 'For part of a day: the latest they can work to. Null means until closing. Both null is the whole day, which is every row written before this migration.';
 COMMENT ON COLUMN "public"."absences"."cleared_shifts" IS 'The shifts taken off the roster when this was approved, as [{date, starts_at, ends_at}]. Kept so the week can say what still needs covering. Null means nothing was cleared.';
 COMMENT ON COLUMN "public"."absences"."ends_on" IS 'The last day they are away, and it counts. A single day off has the same date at both ends rather than a null here, so every question about a stretch is asked the same way whatever its length.';
-COMMENT ON COLUMN "public"."absences"."hours" IS 'What the holiday came to in hours, taken off the payslip rather than worked out here. The app holds no entitlement and does not try to: a rostered week and a paid week are different numbers and will stay different until the till can say what somebody actually worked. Only meaningful on a holiday.';
+COMMENT ON COLUMN "public"."absences"."hours" IS 'Not read or written any more: holiday hours are kept a week at a time in holiday_hours (020). Left so the app and the mail from before it keep working until the release, and dropped in a later migration.';
 COMMENT ON COLUMN "public"."absences"."kind" IS 'holiday, day_off for one they asked for, sick, event for training or anything they are away at, lent for working the other restaurant, unpaid.';
 COMMENT ON COLUMN "public"."absences"."requested_by" IS 'Who asked, when somebody asked. Empty for one a manager entered, which is all of them at this stage.';
 COMMENT ON COLUMN "public"."absences"."status" IS 'Approved is what a manager typing one in gets, because them typing it is the approval. Requested is for when staff can ask for their own, which is a later stage, and it is here now so that stage needs no migration. Nothing is deleted when it is turned down: it goes to declined and stays readable.';
@@ -1657,6 +1657,27 @@ ALTER TABLE ONLY "public"."absences"
     ADD CONSTRAINT "absences_pkey" PRIMARY KEY ("id");
 CREATE INDEX "idx_absences_employee" ON "public"."absences" USING "btree" ("employee_id", "starts_on");
 CREATE INDEX "idx_absences_restaurant_dates" ON "public"."absences" USING "btree" ("restaurant_id", "starts_on", "ends_on");
+
+-- What a holiday pays, a week at a time (his, 26 December 2026). One row a
+-- person a week rather than a figure on the absence: hours can be typed for
+-- somebody with no days off, and two holidays in one week cannot count twice.
+create table if not exists public.holiday_hours (
+    id uuid default gen_random_uuid() not null primary key,
+    restaurant_id uuid not null references public.restaurants(id) on delete cascade,
+    employee_id uuid not null references public.employees(id) on delete cascade,
+    week_start date not null,
+    hours numeric(6,2) not null,
+    created_by uuid references public.users(id) on delete set null,
+    created_at timestamp with time zone default now() not null,
+    updated_at timestamp with time zone default now() not null,
+    constraint holiday_hours_starts_on_a_sunday check (extract(dow from week_start) = 0),
+    constraint holiday_hours_fit_in_a_week check (hours >= 0 and hours <= 168),
+    constraint holiday_hours_once unique (employee_id, week_start)
+);
+
+comment on table public.holiday_hours is 'What one person''s holiday pays in one week, Sunday to Saturday, taken off the payslip. absences says which days they are away; this says what the week pays. No row means nobody has entered it yet, and 0 means nothing that week.';
+
+create index if not exists idx_holiday_hours_restaurant_week on public.holiday_hours (restaurant_id, week_start);
 
 CREATE TABLE IF NOT EXISTS "public"."shift_requests" (
     "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
@@ -5354,6 +5375,22 @@ CREATE POLICY "absences_read_own" ON "public"."absences" FOR SELECT TO "authenti
 
 CREATE POLICY "absences_withdraw_own" ON "public"."absences" FOR DELETE TO "authenticated" USING ((("employee_id" = ( SELECT "public"."get_my_employee_id"() )) AND ("status" = 'requested'::"text")));
 
+-- Holiday hours a week: managers and above, their own restaurant. No staff
+-- screen shows them.
+alter table public.holiday_hours enable row level security;
+
+drop policy if exists holiday_hours_all on public.holiday_hours;
+create policy holiday_hours_all on public.holiday_hours to authenticated
+    using ((select public.get_my_role()) = 'super_admin'
+           or ((select public.get_my_role()) = any (array['owner', 'store_manager'])
+               and restaurant_id = (select public.get_my_restaurant_id())))
+    with check ((select public.get_my_role()) = 'super_admin'
+                or ((select public.get_my_role()) = any (array['owner', 'store_manager'])
+                    and restaurant_id = (select public.get_my_restaurant_id())));
+
+revoke all on table public.holiday_hours from anon, authenticated, public;
+grant select, insert, update, delete on table public.holiday_hours to authenticated;
+
 ALTER TABLE "public"."shift_requests" ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY "shift_requests_answer" ON "public"."shift_requests" FOR UPDATE TO "authenticated" USING (((( SELECT "public"."get_my_role"() ) = 'super_admin'::"text") OR (("restaurant_id" = ( SELECT "public"."get_my_restaurant_id"() )) AND ((( SELECT "public"."get_my_role"() ) = ANY (ARRAY['owner'::"text", 'store_manager'::"text"])) OR ("from_employee_id" = ( SELECT "public"."get_my_employee_id"() )) OR ("to_employee_id" = ( SELECT "public"."get_my_employee_id"() )))))) WITH CHECK ((("restaurant_id" = ( SELECT "public"."get_my_restaurant_id"() )) OR (( SELECT "public"."get_my_role"() ) = 'super_admin'::"text")));
@@ -6395,6 +6432,7 @@ CREATE OR REPLACE TRIGGER "roster_shifts_updated_at" BEFORE UPDATE ON "public"."
 CREATE OR REPLACE TRIGGER "roster_shifts_keep_what_went_out" BEFORE INSERT OR UPDATE ON "public"."roster_shifts" FOR EACH ROW EXECUTE FUNCTION "public"."roster_shift_keeps_what_went_out"();
 CREATE OR REPLACE TRIGGER "timesheet_entries_updated_at" BEFORE UPDATE ON "public"."timesheet_entries" FOR EACH ROW EXECUTE FUNCTION "public"."update_updated_at"();
 CREATE OR REPLACE TRIGGER "timesheet_weeks_updated_at" BEFORE UPDATE ON "public"."timesheet_weeks" FOR EACH ROW EXECUTE FUNCTION "public"."update_updated_at"();
+create or replace trigger holiday_hours_updated_at before update on public.holiday_hours for each row execute function public.update_updated_at();
 CREATE OR REPLACE TRIGGER "day_notes_updated_at" BEFORE UPDATE ON "public"."day_notes" FOR EACH ROW EXECUTE FUNCTION "public"."update_updated_at"();
 CREATE OR REPLACE TRIGGER "diary_entries_updated_at" BEFORE UPDATE ON "public"."diary_entries" FOR EACH ROW EXECUTE FUNCTION "public"."update_updated_at"();
 CREATE OR REPLACE TRIGGER "diary_entries_calendar_ids_guard" BEFORE INSERT OR UPDATE ON "public"."diary_entries" FOR EACH ROW EXECUTE FUNCTION "public"."diary_calendar_ids_guard"();

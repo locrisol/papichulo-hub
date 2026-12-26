@@ -880,6 +880,44 @@ describe('what each email of the hours said', () => {
     })
 })
 
+// Migration 020, 26 December 2026: holiday hours a week, one row a person.
+describe('holiday hours', () => {
+    const migration = readFileSync('supabase/migrations/020_holiday_hours_by_week.sql', 'utf8')
+    const block = (sql, from, to = ';') => {
+        const start = sql.indexOf(from)
+        expect(start, from).toBeGreaterThan(-1)
+        return sql.slice(start, sql.indexOf(to, start))
+    }
+
+    it('keeps one row a person a week, from a Sunday, with what fits in a week', () => {
+        const from = 'create table if not exists public.holiday_hours ('
+        const table = block(schema, from, '\n);')
+        expect(table).toContain('unique (employee_id, week_start)')
+        expect(table).toContain('check (extract(dow from week_start) = 0)')
+        expect(table).toContain('check (hours >= 0 and hours <= 168)')
+        expect(block(migration, from, '\n);')).toBe(table)
+    })
+
+    it('is for managers at their own restaurant, and no policy for staff', () => {
+        const policies = schema.match(/create policy \w+ on public\.holiday_hours[^;]*;/g) || []
+        expect(policies).toHaveLength(1)
+        expect(policies[0]).toContain("(select public.get_my_role()) = any (array['owner', 'store_manager'])")
+        expect(policies[0]).toContain('restaurant_id = (select public.get_my_restaurant_id())')
+        expect(migration).toContain(policies[0])
+        for (const sql of [schema, migration]) {
+            expect(sql).toContain('alter table public.holiday_hours enable row level security;')
+            expect(sql).toContain('revoke all on table public.holiday_hours from anon, authenticated, public;')
+        }
+    })
+
+    // Run a second time it must not write over what has been typed since.
+    it('copies the approved holidays in without writing over a week', () => {
+        const copy = block(migration, 'insert into public.holiday_hours')
+        expect(copy).toContain("a.kind = 'holiday' and a.status = 'approved' and a.hours is not null")
+        expect(copy).toContain('on conflict (employee_id, week_start) do nothing')
+    })
+})
+
 // Migration 016, 13 November 2026, and 018, 1 December 2026: the monthly
 // report is a calendar month.
 describe('the monthly report', () => {

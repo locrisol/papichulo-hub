@@ -154,6 +154,7 @@ export default function TimesheetPage() {
     // the clock out. The cell itself says it either way, where nothing moves.
     const [workingOn, setWorkingOn] = useState(null)
     const [absences, setAbsences] = useState([])
+    const [holidayRows, setHolidayRows] = useState([])
     const [shifts, setShifts] = useState([])
     // Whether the till's report covering this week has been read in. It decides
     // one thing: a rostered shift with nothing against it is a question on a
@@ -216,7 +217,7 @@ export default function TimesheetPage() {
             setLoading(true)
             setError('')
 
-            const [team, worked, away, rostered, week, takings, targets, kept] = await Promise.all([
+            const [team, worked, away, holidays, rostered, week, takings, targets, kept] = await Promise.all([
                 supabase.from('employees')
                     .select('id, full_name, hourly_rate, sort_order, started_on, ended_on')
                     .eq('restaurant_id', restaurantId)
@@ -229,6 +230,10 @@ export default function TimesheetPage() {
                     .select('*')
                     .eq('restaurant_id', restaurantId)
                     .lte('starts_on', weekEnd).gte('ends_on', weekStart),
+                supabase.from('holiday_hours')
+                    .select('employee_id, week_start, hours')
+                    .eq('restaurant_id', restaurantId)
+                    .eq('week_start', weekStart),
                 supabase.from('roster_shifts')
                     .select('id, employee_id, shift_date, starts_at, ends_at')
                     .eq('restaurant_id', restaurantId)
@@ -252,7 +257,7 @@ export default function TimesheetPage() {
                     .order('sent_at', { ascending: false }),
             ])
 
-            const failed = team.error || worked.error || away.error || rostered.error
+            const failed = team.error || worked.error || away.error || holidays.error || rostered.error
             if (failed) { setError(friendlyError(failed)); setLoading(false); return }
 
             // Somebody who left before this week, or starts after it, is not on
@@ -267,6 +272,7 @@ export default function TimesheetPage() {
             setDrafts({})
             setTyping({})
             setAbsences(away.data || [])
+            setHolidayRows(holidays.data || [])
             setShifts(rostered.data || [])
             setImported(Boolean(week.data?.imported_at))
             setFiledAt(week.data?.filed_at || null)
@@ -323,9 +329,9 @@ export default function TimesheetPage() {
     // red away.
     const sentWeek = useMemo(() => {
         if (!period || (!filedAt && !copies.rows.length)) return null
-        const now = weekAsSent({ team, entries, absences, periodStart: period.start, weekStart })
+        const now = weekAsSent({ team, entries, absences, holidayRows, periodStart: period.start, weekStart })
         return earlierSends({ weeks: [{ weekStart, now }], sends: copies.rows, filed: { [weekStart]: filedAt } })[0]
-    }, [period, filedAt, copies, team, entries, absences, weekStart])
+    }, [period, filedAt, copies, team, entries, absences, holidayRows, weekStart])
     const changedSince = sentWeek?.changes?.length ? sentWeek.changes : []
 
     const totals = weekTotals(rows)
